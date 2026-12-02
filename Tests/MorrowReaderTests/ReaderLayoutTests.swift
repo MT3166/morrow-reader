@@ -1,0 +1,66 @@
+import AppKit
+import PDFKit
+import Testing
+@testable import MorrowReader
+
+struct ReaderLayoutTests {
+    @Test func narrowWindowsKeepSpaceForAllThreePanes() {
+        let widths = ReaderPaneWidths(width: 860, showsOutline: true, preferredOutline: 380, preferredTranslation: 580)
+        #expect(widths.outline >= ReaderPaneWidths.minimumOutline)
+        #expect(widths.translation >= ReaderPaneWidths.minimumTranslation)
+        #expect(widths.document >= ReaderPaneWidths.minimumDocument)
+        #expect(widths.outline + widths.document + widths.translation + 2 * ReaderPaneWidths.dividerWidth == 860)
+    }
+
+    @Test func eachDividerResizesItsOwnPaneWithoutMovingTheOther() {
+        let initial = ReaderPaneWidths(width: 1240, showsOutline: true, preferredOutline: 205, preferredTranslation: 310)
+        let left = initial.resizing(.outline, by: 80)
+        #expect(left.outline == 285)
+        #expect(left.translation == 310)
+        #expect(left.document == initial.document - 80)
+        let right = left.resizing(.translation, by: -90)
+        #expect(right.outline == 285)
+        #expect(right.translation == 400)
+        #expect(right.document == left.document - 90)
+        #expect(right.resizing(.translation, by: -10_000).document == ReaderPaneWidths.minimumDocument)
+    }
+
+    @Test func hidingTheOutlineReturnsItsWidthToTheDocument() {
+        let open = ReaderPaneWidths(width: 1240, showsOutline: true, preferredOutline: 255, preferredTranslation: 370)
+        let closed = ReaderPaneWidths(width: 1240, showsOutline: false, preferredOutline: 255, preferredTranslation: 370)
+        #expect(closed.outline == 0)
+        #expect(closed.translation == open.translation)
+        #expect(closed.document == open.document + open.outline + ReaderPaneWidths.dividerWidth)
+    }
+
+    @MainActor @Test func pdfZoomCommandsChangeTheActualPDFKitScale() throws {
+        _ = NSApplication.shared
+        let model = ReaderModel()
+        model.openSample()
+        let view = ReaderPDFView(frame: NSRect(x: 0, y: 0, width: 620, height: 600))
+        view.document = try #require(model.document)
+        view.displayMode = .singlePageContinuous
+        view.minScaleFactor = 0.15
+        view.maxScaleFactor = 4
+        model.controls.view = view
+
+        model.controls.setZoom(1)
+        #expect(abs(view.scaleFactor - 1) < 0.01)
+        model.controls.zoomIn()
+        #expect(view.scaleFactor > 1)
+        model.controls.zoomOut()
+        #expect(abs(view.scaleFactor - 1) < 0.01)
+        model.controls.setZoom(100)
+        #expect(abs(view.scaleFactor - 4) < 0.01)
+        model.controls.fit()
+        #expect(view.autoScales)
+        #expect(abs(view.scaleFactor - view.scaleFactorForSizeToFit) < 0.01)
+        view.setFrameSize(NSSize(width: 500, height: 600))
+        view.layoutSubtreeIfNeeded()
+        #expect(abs(view.scaleFactor - view.scaleFactorForSizeToFit) < 0.01)
+        model.controls.setZoom(1.5)
+        view.setFrameSize(NSSize(width: 700, height: 600))
+        view.layoutSubtreeIfNeeded()
+        #expect(abs(view.scaleFactor - 1.5) < 0.01)
+    }
+}

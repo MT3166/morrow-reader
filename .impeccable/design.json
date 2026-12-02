@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T10:57:00+08:00",
+  "title": "Design System: Morrow Reader",
+  "extensions": {
+    "colorMeta": {
+      "accent": { "role": "primary", "displayName": "macOS Accent Color" },
+      "reading-mat": { "role": "neutral", "displayName": "AppKit underPageBackgroundColor" },
+      "panel": { "role": "neutral", "displayName": "SwiftUI background and AppKit controlBackgroundColor" }
+    },
+    "typographyMeta": {
+      "selection": { "displayName": "原文摘录", "purpose": "用于右栏的 PDF 选区文本。" },
+      "translation": { "displayName": "译文", "purpose": "用于右栏的简体中文译文。" }
+    }
+  },
+  "components": [
+    {
+      "name": "翻译面板标题",
+      "kind": "custom",
+      "refersTo": "pane-heading",
+      "description": "系统前景色、SF Symbols 和系统分隔线。",
+      "html": "<div class=\"pane-heading\">划词翻译</div>",
+      "css": ".pane-heading { box-sizing:border-box; height:50px; display:flex; align-items:center; padding-inline:17px; font:600 13px system-ui; color:CanvasText; background:Canvas; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "阅读原文时就在同一窗口查词",
+    "overview": "原生工具栏管理文件和页面，三栏分别承载目录、原文和翻译。",
+    "keyCharacteristics": ["原生语义色", "独立滚动的译文", "系统选区与页码"]
+  }
+}
