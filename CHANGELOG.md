@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.3 - 2026-12-02
+
+First public source release.
+
+- Added MIT licensing and contribution documentation.
+- Published an Apple Silicon DMG and ZIP for macOS 15 or newer.
+- The initial builds use an ad-hoc signature and are not notarized.
+
 ## 0.4.3
 
 - Restored the native macOS editing commands so PDF text and translation results can be copied normally.

@@ -15,6 +15,12 @@ Morrow Reader 是开源软件，采用 [MIT License](LICENSE)。
 
 ## 打开应用
 
+从 [GitHub Releases](https://github.com/MT3166/morrow-reader/releases) 下载 DMG，打开后把 Morrow Reader 拖到「应用程序」文件夹。当前下载面向 Apple Silicon 和 macOS 15 或更新版本。
+
+当前安装包使用本机临时签名，尚未经过 Apple 公证。首次打开时，macOS 可能提示无法验证开发者。请在「系统设置 → 隐私与安全性」中选择「仍要打开」。下载说明见 [macOS builds](docs/RELEASES.md)。
+
+也可以从源码构建：
+
 需要 macOS 15 或更新版本。使用 Swift 6 工具链在项目目录构建并打开应用。
 
 ```sh
@@ -24,7 +30,7 @@ open 'dist/Morrow Reader.app'
 
 应用图标位于 `Sources/MorrowReader/Resources/MorrowReaderIcon.png`，构建脚本会生成完整尺寸的 `.icns` 并写入应用包。
 
-构建产物位于 `dist/`，不会提交到仓库。
+构建产物位于 `dist/`，不会提交到仓库。发布包由 `./scripts/package-release.sh` 生成，包含 DMG、ZIP 和 SHA-256 校验文件。
 
 用 **⌘O** 一次选择多个 PDF，或把文件拖到阅读区。PDF 会在顶部以标签显示，重复打开同一文件会切回已有标签。点击标签或按 **⌃Tab / ⌃⇧Tab** 切换，按 **⌘W** 关闭当前标签。切换标签时保留选区和译文。关闭标签或退出应用后，再打开同一路径的 PDF，应用会恢复上次的页面、页内位置和缩放设置。
 
