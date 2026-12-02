@@ -1,0 +1,201 @@
+import AppKit
+import SwiftUI
+
+struct TranslationPane: View {
+    var model: ReaderModel
+    private var copyState = State<String?>(wrappedValue: nil)
+    private var configurationProvider = State<TranslationProvider?>(wrappedValue: nil)
+    private var storageError = State<String?>(wrappedValue: nil)
+    private let settingsStore = TranslationSettingsStore()
+
+    private var copiedText: String? {
+        get { copyState.wrappedValue }
+        nonmutating set { copyState.wrappedValue = newValue }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PaneTitle(title: "划词翻译", icon: "translate")
+            providerPicker
+            Divider().padding(.horizontal, 16)
+            if let selection = model.selection {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline) {
+                                sectionLabel("原文")
+                                Spacer()
+                                Text("第 \(selection.page + 1) 页")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(selection.text)
+                                .font(.system(size: 14, design: .serif))
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Divider()
+                        VStack(alignment: .leading, spacing: 13) {
+                            HStack {
+                                sectionLabel("简体中文")
+                                Spacer()
+                                if case let .translated(text) = model.translation {
+                                    Button {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(text, forType: .string)
+                                        copiedText = text
+                                    } label: {
+                                        Label(copiedText == text ? "已复制" : "复制译文", systemImage: copiedText == text ? "checkmark" : "document.on.document")
+                                            .labelStyle(.iconOnly)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .controlSize(.small)
+                                    .help(copiedText == text ? "已复制" : "复制译文")
+                                }
+                            }
+                            translationContent
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 22)
+                }
+                .defaultScrollAnchor(.top, for: .initialOffset)
+                .id(selection)
+            } else {
+                VStack(alignment: .leading, spacing: 9) {
+                    Image(systemName: "character.cursor.ibeam")
+                        .font(.system(size: 24, weight: .regular))
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text("选中一段文字").font(.title3.weight(.semibold))
+                    Text("在 PDF 中拖动选中词句，译文会显示在这里。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !model.isTranslationEnabled {
+                        Divider().padding(.vertical, 6)
+                        enableProvider
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(22)
+            }
+        }
+        .background(.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("划词翻译")
+        .onChange(of: model.selection) { copiedText = nil }
+        .onChange(of: model.request?.id) { copiedText = nil }
+        .sheet(item: configurationProvider.projectedValue) { provider in
+            ProviderConfigurationView(provider: provider, settings: model.translationSettings) { settings in
+                if model.approvedProviders.contains(provider),
+                   settings.endpoint(for: provider) != model.translationSettings.endpoint(for: provider) {
+                    let approved = model.approvedProviders.subtracting([provider]).map(\.rawValue).sorted()
+                    UserDefaults.standard.set(approved, forKey: "approvedTranslationProviders")
+                }
+                try settingsStore.save(settings, for: provider)
+                model.setTranslationSettings(settings)
+                storageError.wrappedValue = nil
+            }
+        }
+    }
+
+    private var providerPicker: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Picker("翻译服务", selection: Binding(
+                    get: { model.translationProvider },
+                    set: selectProvider
+                )) {
+                    Section("内置服务") {
+                        ForEach(TranslationProvider.allCases.filter(\.details.builtIn)) { provider in
+                            Text(provider.name).tag(provider)
+                        }
+                    }
+                    Section("可配置服务") {
+                        ForEach(TranslationProvider.allCases.filter { !$0.details.builtIn }) { provider in
+                            Text(provider.name).tag(provider)
+                        }
+                    }
+                }
+                .pickerStyle(.menu)
+
+                if model.translationProvider.isConfigurable {
+                    Button { configurationProvider.wrappedValue = model.translationProvider } label: {
+                        Label("配置当前服务", systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                    }
+                    .help("配置当前服务")
+                }
+            }
+            if let error = storageError.wrappedValue {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
+    }
+
+    private func selectProvider(_ provider: TranslationProvider) {
+        storageError.wrappedValue = nil
+        var settings = TranslationSettings()
+        if provider.isConfigurable {
+            do { settings = try settingsStore.configuration(for: provider) }
+            catch { storageError.wrappedValue = "无法读取钥匙串中的服务配置。" }
+        }
+        model.useTranslationProvider(provider, settings: settings)
+    }
+
+    private var enableProvider: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            let provider = model.translationProvider
+            let host = URL(string: model.translationSettings.endpoint(for: provider))?.host()
+            Text(model.isTranslationConfigured
+                 ? "启用后，划选的文字会发送至 \(host ?? provider.name)。"
+                 : "配置 \(provider.name) 后可开始翻译。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.isTranslationConfigured {
+                Button("启用当前服务") { model.enableTranslation() }
+            } else {
+                Button("配置服务…") { configurationProvider.wrappedValue = provider }
+            }
+        }
+    }
+
+    private func sectionLabel(_ title: String) -> some View {
+        Text(title).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var translationContent: some View {
+        switch model.translation {
+        case .idle:
+            if !model.isTranslationEnabled { enableProvider }
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在翻译…").font(.callout).foregroundStyle(.secondary)
+            }
+        case let .translated(text):
+            Text(text)
+                .font(.system(size: 15))
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let request = model.request {
+                Text(request.provider.name).font(.caption).foregroundStyle(.secondary)
+            } else if model.isSample {
+                Text("示例译文").font(.caption).foregroundStyle(.secondary)
+                if !model.isTranslationEnabled { enableProvider }
+            }
+        case let .failed(message):
+            Text(message).font(.callout).foregroundStyle(.secondary)
+            Button("重试") { model.retryTranslation() }
+                .controlSize(.small)
+        }
+    }
+}

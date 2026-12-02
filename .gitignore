@@ -1,0 +1,39 @@
+.build/
+.swiftpm/
+dist/
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Local agent, design-generation, and memory state
+.moss-mem/
+MEMORY.md
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/questions/
+
+# Secrets and local environment overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# Swift / Xcode local state
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcshareddata/swiftpm/
+Package.resolved
+
+# Distribution artifacts
+*.app
+*.dmg
+*.zip
+*.xcarchive

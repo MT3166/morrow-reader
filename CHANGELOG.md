@@ -1,0 +1,46 @@
+# Changelog
+
+## 0.4.3
+
+- Restored the native macOS editing commands so PDF text and translation results can be copied normally.
+- Preserved PDF search alongside native undo, redo, cut, copy, paste, and select-all commands.
+
+## 0.4.2
+
+- Made Command-F focus the PDF search field immediately.
+- Kept search results isolated from selection translation.
+- Cleared temporary search selections when closing search.
+
+## 0.4.1
+
+- Added in-document PDF search with match counts and cyclic navigation.
+
+## 0.4.0
+
+- Added the Morrow Reader application icon.
+
+## 0.3.5
+
+- Restored all PDF tabs after relaunch, including tab order and the selected tab.
+
+## 0.3.4
+
+- Restored page, viewport, and zoom settings when reopening a PDF.
+
+## 0.3.3
+
+- Added a recent-files menu with persistent local history.
+
+## 0.3.2
+
+- Consolidated the window controls, PDF tabs, and reading controls into one toolbar row.
+
+## 0.3.1
+
+- Reduced translation panel typography and improved long-text wrapping.
+
+## 0.3.0
+
+- Added API-based translation providers.
+- Added resizable document, outline, and translation panes.
+- Added multiple PDF tabs.
