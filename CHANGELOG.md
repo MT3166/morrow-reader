@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 - 2026-12-03
+
+- Restored double-click window maximization from the custom titlebar.
+- Added a readable fallback when maximum and normal window sizes were previously identical.
+- Placed the Open PDF button beside the tabs and kept it visible when the tab strip scrolls.
+- Moved PDF zoom presets to the View menu so they can be selected in maximized windows.
+
 ## 0.4.3 - 2026-12-02
 
 First public source release.

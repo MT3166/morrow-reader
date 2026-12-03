@@ -5,6 +5,7 @@ struct ReaderWindow: View {
     let workspace: ReaderWorkspace
     let openPDFs: () -> Void
     @AppStorage("showsOutline") private var showsOutline = true
+    private var tabContentWidth = State<CGFloat?>(wrappedValue: nil)
     private var finding = State(wrappedValue: false)
     private var isFinding: Bool {
         get { finding.wrappedValue }
@@ -43,18 +44,13 @@ struct ReaderWindow: View {
             headerButton(showsOutline ? "收起目录" : "展开目录", icon: "sidebar.left") { showsOutline.toggle() }
             if !workspace.tabs.isEmpty { tabList }
             headerButton("打开 PDF（⌘O）", icon: "plus", action: openPDFs)
-            if workspace.tabs.isEmpty {
-                Spacer(minLength: 0)
-            }
-            dragArea(width: 28)
+            flexibleDragArea
             if reader.document != nil { readingControls }
         }
         .padding(.trailing, 8)
         .frame(height: 36)
-        .background {
-            Color(nsColor: .windowBackgroundColor)
-                .gesture(WindowDragGesture())
-        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .background { WindowDragArea() }
         .overlay(alignment: .bottom) { Divider() }
     }
 
@@ -66,18 +62,24 @@ struct ReaderWindow: View {
                         tabItem(tab).id(tab.id)
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    tabContentWidth.wrappedValue = width
+                }
             }
+            .frame(maxWidth: tabContentWidth.wrappedValue)
             .scrollIndicators(.hidden)
             .onChange(of: workspace.selectedID, initial: true) {
                 if let id = workspace.selectedID { scroll.scrollTo(id) }
             }
         }
+        .layoutPriority(1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("PDF 标签")
     }
 
     private var readingControls: some View {
-        HStack(spacing: 3) {
+        let percent = "\(Int((reader.zoom * 100).rounded()))%"
+        return HStack(spacing: 3) {
             headerButton("上一页", icon: "chevron.up") { controls.go(toPage: reader.page - 1) }
                 .disabled(reader.page == 0)
             Text("\(reader.page + 1) / \(reader.pageCount)")
@@ -89,7 +91,7 @@ struct ReaderWindow: View {
             Divider().frame(height: 13).padding(.horizontal, 3)
             headerButton("缩小", icon: "minus.magnifyingglass") { controls.zoomOut() }
                 .disabled(reader.zoom <= PDFControls.minimumZoom + 0.001)
-            zoomMenu
+            ZoomPercentage(percent: percent)
             headerButton("放大", icon: "plus.magnifyingglass") { controls.zoomIn() }
                 .keyboardShortcut("+")
                 .disabled(reader.zoom >= PDFControls.maximumZoom - 0.001)
@@ -97,26 +99,6 @@ struct ReaderWindow: View {
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("PDF 阅读工具")
-    }
-
-    private var zoomMenu: some View {
-        let percent = "\(Int((reader.zoom * 100).rounded()))%"
-        return Menu {
-            Button("适合宽度") { controls.fit() }
-            Divider()
-            ForEach([50, 75, 100, 125, 150, 200, 300, 400], id: \.self) { scale in
-                Button("\(scale)%") { controls.setZoom(CGFloat(scale) / 100) }
-            }
-        } label: {
-            Text(percent)
-                .font(.callout.monospacedDigit())
-                .frame(minWidth: 34)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .accessibilityLabel("PDF 缩放比例")
-        .accessibilityValue(percent)
-        .help("选择缩放比例或适合宽度")
     }
 
     private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -132,10 +114,16 @@ struct ReaderWindow: View {
     }
 
     private func dragArea(width: CGFloat) -> some View {
-        Color.clear
+        WindowDragArea()
             .frame(width: width, height: 36)
             .contentShape(Rectangle())
-            .gesture(WindowDragGesture())
+            .accessibilityHidden(true)
+    }
+
+    private var flexibleDragArea: some View {
+        WindowDragArea()
+            .frame(minWidth: 28, maxWidth: .infinity, maxHeight: 36)
+            .contentShape(Rectangle())
             .accessibilityHidden(true)
     }
 
@@ -170,5 +158,20 @@ struct ReaderWindow: View {
         .frame(height: 27)
         .background(active ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
                     in: RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+private struct ZoomPercentage: View {
+    let percent: String
+
+    var body: some View {
+        Text(percent)
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 34, minHeight: 26)
+            .fixedSize()
+            .accessibilityLabel("PDF 缩放比例")
+            .accessibilityValue(percent)
+            .help("通过“显示”菜单选择缩放比例")
     }
 }
