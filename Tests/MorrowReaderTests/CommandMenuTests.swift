@@ -10,4 +10,10 @@ struct CommandMenuTests {
         #expect(commands.copyRequired)
         #expect(commands.selectAllRequired)
     }
+
+    @Test func zoomMenuOffersEverySupportedExactScale() {
+        #expect(ReaderCommands.ZoomLevel.allCases.map(\.rawValue) == [50, 75, 100, 125, 150, 200, 300, 400])
+        #expect(ReaderCommands.ZoomLevel.allCases.map(\.title) == ["50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"])
+    }
+
 }

@@ -80,6 +80,12 @@ struct MorrowReaderApp: App {
                 Button("缩小 PDF") { reader.controls.zoomOut() }
                     .keyboardShortcut("-")
                     .disabled(reader.document == nil || reader.zoom <= PDFControls.minimumZoom + 0.001)
+                Menu("缩放比例") {
+                    ForEach(ReaderCommands.ZoomLevel.allCases, id: \.rawValue) { level in
+                        Button(level.title) { reader.controls.setZoom(level.scale) }
+                    }
+                }
+                .disabled(reader.document == nil)
                 Button("实际大小") { reader.controls.setZoom(1) }
                     .keyboardShortcut("0")
                     .disabled(reader.document == nil)
@@ -101,6 +107,7 @@ struct MorrowReaderApp: App {
 @MainActor
 final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
     let workspace: ReaderWorkspace
+    private var titlebarMonitor: WindowTitlebarMonitor?
 
     override init() {
         let provider = UserDefaults.standard.string(forKey: "translationProvider")
@@ -113,6 +120,10 @@ final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        titlebarMonitor = WindowTitlebarMonitor()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         workspace.open(urls)
         application.windows.first { $0.identifier?.rawValue == "reader" }?.makeKeyAndOrderFront(nil)
@@ -120,6 +131,7 @@ final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         workspace.saveActivePresentation()
+        titlebarMonitor?.stop()
     }
 }
 
