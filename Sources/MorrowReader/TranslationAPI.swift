@@ -15,7 +15,7 @@ extension TranslationAPI {
 }
 
 enum TranslationAPI {
-    enum Failure: Error, Equatable {
+    enum Failure: String, Error, Decodable {
         case tooLong, blocked, rateLimit, invalidResponse, unavailable
         case missingConfiguration, invalidEndpoint, invalidCredentials, authentication, unsupportedLanguage
     }

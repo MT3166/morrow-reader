@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-01T10:57:00+08:00",
+  "generatedAt": "2026-12-10T18:16:23+08:00",
   "title": "Design System: Morrow Reader",
   "extensions": {
     "colorMeta": {
@@ -21,6 +21,13 @@
       "description": "系统前景色、SF Symbols 和系统分隔线。",
       "html": "<div class=\"pane-heading\">划词翻译</div>",
       "css": ".pane-heading { box-sizing:border-box; height:50px; display:flex; align-items:center; padding-inline:17px; font:600 13px system-ui; color:CanvasText; background:Canvas; }"
+    },
+    {
+      "name": "Windows 文档对话框",
+      "kind": "custom",
+      "description": "解锁 PDF 和编辑章节共用 16 px 内边距、8 px 圆角与 10 px 表单间距。",
+      "html": "<section class=\"ds-document-dialog\"><h2>解锁 PDF</h2><label>文档密码<input type=\"password\"></label><div class=\"ds-dialog-actions\"><button type=\"button\">取消</button><button class=\"ds-dialog-primary\" type=\"button\">解锁</button></div></section>",
+      "css": ".ds-document-dialog { box-sizing:border-box; width:min(350px,100%); display:grid; gap:10px; padding:16px; color-scheme:light dark; color:var(--text,light-dark(#202938,#e7ecf4)); background:var(--surface,light-dark(#fff,#272b33)); border:1px solid var(--line,light-dark(#dce1e8,#3c434f)); border-radius:8px; box-shadow:0 8px 25px #11182726; font:13px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; } .ds-document-dialog h2 { margin:0; font-size:16px; } .ds-document-dialog label { display:grid; gap:3px; } .ds-document-dialog input,.ds-document-dialog button { min-width:0; border:1px solid var(--line,light-dark(#dce1e8,#3c434f)); border-radius:5px; background:var(--surface,light-dark(#fff,#272b33)); color:inherit; font:inherit; } .ds-document-dialog input { min-height:30px; padding:3px 7px; } .ds-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; } .ds-document-dialog button { min-height:29px; padding:3px 9px; } .ds-document-dialog button:hover { background:var(--hover,light-dark(#e9edf4,#343c4a)); } .ds-document-dialog .ds-dialog-primary { border-color:transparent; background:var(--action,light-dark(#24599f,#9fc5ff)); color:var(--action-text,light-dark(#fff,#152842)); font-weight:600; padding-inline:11px; } .ds-document-dialog .ds-dialog-primary:hover { background:color-mix(in srgb,var(--action,light-dark(#24599f,#9fc5ff)) 88%,var(--text,light-dark(#202938,#e7ecf4))); } .ds-document-dialog :focus-visible { outline:2px solid var(--accent,light-dark(#23549b,#a6caff)); outline-offset:-2px; }"
     }
   ],
   "narrative": {

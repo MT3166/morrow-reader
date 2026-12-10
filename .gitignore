@@ -37,3 +37,6 @@ Package.resolved
 *.dmg
 *.zip
 *.xcarchive
+
+# Windows development dependencies
+/windows/node_modules/
