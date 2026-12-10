@@ -9,19 +9,14 @@ struct ReaderView: View {
     @Binding var isFinding: Bool
     let unlock: (String) -> Void
     let cancelUnlock: () -> Void
+    let setTranslationDirection: @MainActor (TranslationDirection) -> Void
     private var controls: PDFControls { model.controls }
     let showsOutline: Bool
     @AppStorage("outlinePaneWidth") private var outlineWidth = 205.0
     @AppStorage("translationPaneWidth") private var translationWidth = 310.0
     private var paneDrag = GestureState<PaneDrag?>(wrappedValue: nil)
-    private var selectionState = State<OutlineEntry.ID?>(wrappedValue: nil)
     private var passwordState = State(wrappedValue: "")
     private var searchState = State(wrappedValue: "")
-
-    private var selectedSection: OutlineEntry.ID? {
-        get { selectionState.wrappedValue }
-        nonmutating set { selectionState.wrappedValue = newValue }
-    }
 
     private var password: String {
         get { passwordState.wrappedValue }
@@ -45,21 +40,15 @@ struct ReaderView: View {
             let widths = paneDrag.wrappedValue.map { preferred.resizing($0.side, by: $0.delta) } ?? preferred
             HStack(spacing: 0) {
                 if showsOutline {
-                    outlinePane.frame(width: widths.outline)
+                    ReaderSidebar(model: model).frame(width: widths.outline)
                     paneDivider(.outline, width: widths.outline, preferred: preferred)
                 }
                 documentPane.frame(width: widths.document)
                 paneDivider(.translation, width: widths.translation, preferred: preferred)
-                TranslationPane(model: model).frame(width: widths.translation)
+                TranslationPane(model: model, setDirection: setTranslationDirection).frame(width: widths.translation)
             }
         }
         .modifier(TranslationWork(model: model, request: model.request))
-        .onChange(of: model.documentID) { selectedSection = nil }
-        .onChange(of: model.page) {
-            if let selectedSection, !model.outline.contains(where: { $0.contains(id: selectedSection, on: model.page) }) {
-                self.selectedSection = nil
-            }
-        }
         .alert("无法打开 PDF", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
@@ -131,7 +120,7 @@ struct ReaderView: View {
     }
 
     private func paneDivider(_ side: ReaderPaneWidths.Side, width: CGFloat, preferred: ReaderPaneWidths) -> some View {
-        ReaderPaneDivider(title: side == .outline ? "调整目录宽度" : "调整翻译栏宽度",
+        ReaderPaneDivider(title: side == .outline ? "调整边栏宽度" : "调整翻译栏宽度",
                           width: width, isDragging: paneDrag.wrappedValue?.side == side,
                           increment: side == .outline ? 24 : -24) { delta in
             savePaneWidth(side, from: preferred, by: delta)
@@ -151,114 +140,6 @@ struct ReaderView: View {
         case .outline: outlineWidth = widths.outline
         case .translation: translationWidth = widths.translation
         }
-    }
-
-    private var outlinePane: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PaneTitle(title: "目录", icon: "list.bullet")
-            Divider().padding(.horizontal, 16)
-            if model.outline.isEmpty {
-                Text("此 PDF 没有内置目录")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(16)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(model.outline) { entry in
-                            OutlineRow(entry: entry, activeID: activeSection) { selected in
-                                selectedSection = selected.id
-                                controls.go(to: selected)
-                            }
-                        }
-                    }
-                    .padding(10)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("目录")
-    }
-
-    private var activeSection: OutlineEntry.ID? {
-        selectedSection ?? model.outline.last { ($0.page ?? .max) <= model.page }?.id
-    }
-}
-
-private struct OutlineRow: View {
-    let entry: OutlineEntry
-    let activeID: OutlineEntry.ID?
-    let action: (OutlineEntry) -> Void
-    private var expansion = State(wrappedValue: false)
-
-    private var isExpanded: Bool {
-        get { expansion.wrappedValue }
-        nonmutating set { expansion.wrappedValue = newValue }
-    }
-
-    private var isActive: Bool { activeID == entry.id }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 2) {
-                if entry.children.isEmpty {
-                    Color.clear.frame(width: 14, height: 24).accessibilityHidden(true)
-                } else {
-                    Button { isExpanded.toggle() } label: {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 14, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(isExpanded ? "收起 \(entry.title) 子目录" : "展开 \(entry.title) 子目录")
-                }
-                Button {
-                    if entry.destination != nil { action(entry) } else { isExpanded.toggle() }
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(entry.title)
-                            .font(.callout.weight(isActive ? .semibold : .regular))
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
-                        if let page = entry.page {
-                            Text("\(page + 1)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 7)
-                    .padding(.horizontal, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(entry.destination == nil && entry.children.isEmpty)
-                .accessibilityAddTraits(isActive ? .isSelected : [])
-                .help(entry.title)
-            }
-            .padding(.trailing, 4)
-            .background(isActive ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 6))
-
-            if isExpanded {
-                ForEach(entry.children) { child in
-                    OutlineRow(entry: child, activeID: activeID, action: action)
-                        .padding(.leading, 12)
-                }
-            }
-        }
-    }
-}
-
-private extension OutlineEntry {
-    func contains(id: ID, on page: Int) -> Bool {
-        if self.id == id { return self.page == page }
-        return children.contains { $0.contains(id: id, on: page) }
     }
 }
 

@@ -5,6 +5,7 @@ struct ReaderTab: Identifiable {
     let id = UUID()
     let url: URL?
     let reader: ReaderModel
+    let fileDigest: Data?
 
     @MainActor var title: String { url?.lastPathComponent ?? reader.title }
     @MainActor var tooltip: String { url?.path ?? title }
@@ -17,16 +18,24 @@ final class ReaderWorkspace {
         let selectedPath: String?
     }
 
+    private struct SavedCustomOutline: Codable {
+        let fileDigest: Data
+        let chapters: [CustomOutlineChapter]
+    }
+
     private static let recentPDFsKey = "recentPDFPaths"
     private static let recentPDFLimit = 10
     private static let readingPositionsKey = "pdfReadingPositions"
     private static let tabSessionKey = "pdfTabSession"
+    private static let customOutlinesKey = "pdfCustomOutlines"
+    private static let translationDirectionKey = "translationDirection"
     private(set) var tabs: [ReaderTab] = []
     private(set) var selectedID: ReaderTab.ID?
     private(set) var recentPDFs: [URL]
     private let emptyReader: ReaderModel
     private let recentDefaults: UserDefaults?
     @ObservationIgnored private var readingPositions: [String: SavedPDFViewport] = [:]
+    @ObservationIgnored private var customOutlines: [String: SavedCustomOutline] = [:]
     @ObservationIgnored private var hasOpenedInitialTabs = false
 
     init(translationProvider: TranslationProvider = .bilibili, approvedProviders: Set<TranslationProvider> = [],
@@ -37,12 +46,22 @@ final class ReaderWorkspace {
         if let data = recentDefaults?.data(forKey: Self.readingPositionsKey) {
             readingPositions = (try? JSONDecoder().decode([String: SavedPDFViewport].self, from: data)) ?? [:]
         }
+        if let data = recentDefaults?.data(forKey: Self.customOutlinesKey) {
+            customOutlines = (try? JSONDecoder().decode([String: SavedCustomOutline].self, from: data)) ?? [:]
+        }
         emptyReader = ReaderModel(translationProvider: translationProvider, approvedProviders: approvedProviders,
-                                  translationSettings: translationSettings)
+                                  translationSettings: translationSettings,
+                                  translationDirection: recentDefaults?.string(forKey: Self.translationDirectionKey)
+                                      .flatMap(TranslationDirection.init(rawValue:)) ?? .automaticToChinese)
     }
 
     var activeTab: ReaderTab? { tabs.first { $0.id == selectedID } }
     var activeReader: ReaderModel { activeTab?.reader ?? emptyReader }
+
+    func setTranslationDirection(_ direction: TranslationDirection) {
+        activeReader.useTranslationDirection(direction)
+        recentDefaults?.set(direction.rawValue, forKey: Self.translationDirectionKey)
+    }
 
     func openInitialTabs() {
         guard !hasOpenedInitialTabs else { return }
@@ -61,7 +80,7 @@ final class ReaderWorkspace {
         let reader = makeReader()
         reader.openSample()
         if reader.document != nil {
-            let tab = ReaderTab(url: nil, reader: reader)
+            let tab = ReaderTab(url: nil, reader: reader, fileDigest: nil)
             tabs.append(tab)
             select(tab.id)
         } else {
@@ -87,12 +106,12 @@ final class ReaderWorkspace {
                 continue
             }
             let reader = makeReader()
-            reader.open(url: url)
+            let fileDigest = reader.open(url: url)
             if let error = reader.errorMessage, reader.passwordTitle == nil {
                 failures.append("\(url.lastPathComponent) · \(error)")
                 continue
             }
-            let tab = ReaderTab(url: location, reader: reader)
+            let tab = ReaderTab(url: location, reader: reader, fileDigest: fileDigest)
             tabs.append(tab)
             restoreOpenedFile(tab, recordInHistory: recordInHistory)
             lastOpened = tab.id
@@ -126,6 +145,8 @@ final class ReaderWorkspace {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         if selectedID == id { saveActivePresentation() }
         let closing = tabs[index].reader
+        closing.cancelOutlineGeneration()
+        closing.onCustomOutlineChange = nil
         tabs.remove(at: index)
         defer { saveTabSession() }
         guard selectedID == id else { return }
@@ -188,7 +209,26 @@ final class ReaderWorkspace {
     private func restoreOpenedFile(_ tab: ReaderTab, recordInHistory: Bool) {
         guard let url = tab.url, tab.reader.document != nil else { return }
         if let viewport = readingPositions[url.path] { tab.reader.restorePresentation(viewport) }
+        restoreCustomOutline(for: tab, at: url.path)
         if recordInHistory { recordRecentPDF(url) }
+    }
+
+    private func restoreCustomOutline(for tab: ReaderTab, at path: String) {
+        guard let fileDigest = tab.fileDigest else { return }
+        if let saved = customOutlines[path], saved.fileDigest == fileDigest {
+            tab.reader.restoreCustomOutline(saved.chapters)
+        }
+        tab.reader.onCustomOutlineChange = { [weak self] chapters in
+            let outline = chapters.isEmpty ? nil : SavedCustomOutline(fileDigest: fileDigest, chapters: chapters)
+            self?.saveCustomOutline(outline, at: path)
+        }
+    }
+
+    private func saveCustomOutline(_ outline: SavedCustomOutline?, at path: String) {
+        customOutlines[path] = outline
+        if let recentDefaults, let data = try? JSONEncoder().encode(customOutlines) {
+            recentDefaults.set(data, forKey: Self.customOutlinesKey)
+        }
     }
 
     private func recordRecentPDF(_ url: URL) {
@@ -201,6 +241,6 @@ final class ReaderWorkspace {
     private func makeReader() -> ReaderModel {
         let reader = activeReader
         return ReaderModel(translationProvider: reader.translationProvider, approvedProviders: reader.approvedProviders,
-                           translationSettings: reader.translationSettings)
+                           translationSettings: reader.translationSettings, translationDirection: reader.translationDirection)
     }
 }

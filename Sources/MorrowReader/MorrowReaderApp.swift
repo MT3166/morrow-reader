@@ -81,9 +81,7 @@ struct MorrowReaderApp: App {
                     .keyboardShortcut("-")
                     .disabled(reader.document == nil || reader.zoom <= PDFControls.minimumZoom + 0.001)
                 Menu("缩放比例") {
-                    ForEach(ReaderCommands.ZoomLevel.allCases, id: \.rawValue) { level in
-                        Button(level.title) { reader.controls.setZoom(level.scale) }
-                    }
+                    PDFZoomLevels(controls: reader.controls, currentScale: reader.zoom)
                 }
                 .disabled(reader.document == nil)
                 Button("实际大小") { reader.controls.setZoom(1) }

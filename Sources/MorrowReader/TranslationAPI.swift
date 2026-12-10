@@ -21,13 +21,14 @@ enum TranslationAPI {
     }
 
     static func request(for text: String, using provider: TranslationProvider,
-                        settings: TranslationSettings = .init()) throws -> URLRequest {
+                        settings: TranslationSettings = .init(), direction: TranslationDirection = .automaticToChinese) throws -> URLRequest {
         guard text.utf16.count <= provider.maximumLength else { throw Failure.tooLong }
-        return try TranslationAdapters.request(text, provider: provider, settings: settings)
+        return try TranslationAdapters.request(text, provider: provider, settings: settings, direction: direction)
     }
 
     static func translate(_ text: String, using provider: TranslationProvider,
-                          settings: TranslationSettings = .init(), context: String? = nil) async throws -> String {
+                          settings: TranslationSettings = .init(), direction: TranslationDirection = .automaticToChinese,
+                          context: String? = nil) async throws -> String {
         guard text.utf16.count <= provider.maximumLength else { throw Failure.tooLong }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -36,26 +37,32 @@ enum TranslationAPI {
         let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
-        var source = "auto"
+        var source = direction.source?.rawValue ?? "auto"
         switch provider {
-        case .transmart:
+        case .transmart where direction.source == nil:
             let detection = try TranslationAdapters.detectionRequest(text, settings: settings)
             let data = try await fetch(detection, with: session)
             source = try TranslationResponse.detectedLanguage(in: data)
         case .caiyun:
             let recognizable = text.count < 12 && context != nil ? (context ?? text) : text
-            guard let language = sourceLanguage(in: recognizable) else { throw Failure.unsupportedLanguage }
-            if language == "zh" { return text }
-            guard ["zh-Hant", "en", "ja", "ko", "de", "es", "fr", "it", "pt", "ru", "tr", "vi"].contains(language) else {
-                throw Failure.unsupportedLanguage
-            }
+            let detected = direction.source == nil ? sourceLanguage(in: recognizable) : nil
+            guard let language = try caiyunSource(detected: detected, direction: direction) else { return text }
             source = language
         default:
             break
         }
-        let request = try TranslationAdapters.request(text, provider: provider, settings: settings, source: source)
+        let request = try TranslationAdapters.request(text, provider: provider, settings: settings, source: source, direction: direction)
         let data = try await fetch(request, with: session)
         return try TranslationResponse.text(from: data, provider: provider)
+    }
+
+    static func caiyunSource(detected: String?, direction: TranslationDirection) throws -> String? {
+        guard let source = direction.source?.rawValue ?? detected else { throw Failure.unsupportedLanguage }
+        if source == direction.target.rawValue { return nil }
+        let supportedSources = direction.target == .english ? ["zh", "zh-Hant"] :
+            ["zh-Hant", "en", "ja", "ko", "de", "es", "fr", "it", "pt", "ru", "tr", "vi"]
+        guard supportedSources.contains(source) else { throw Failure.unsupportedLanguage }
+        return source
     }
 
     private static func fetch(_ request: URLRequest, with session: URLSession) async throws -> Data {

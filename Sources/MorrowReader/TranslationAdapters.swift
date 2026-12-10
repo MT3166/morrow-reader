@@ -42,7 +42,8 @@ enum TranslationAdapters {
     }
 
     static func request(_ text: String, provider: TranslationProvider, settings: TranslationSettings = .init(),
-                        now: Date = .now, salt: String = UUID().uuidString.lowercased(), source: String = "auto") throws -> URLRequest {
+                        now: Date = .now, salt: String = UUID().uuidString.lowercased(), source: String = "auto",
+                        direction: TranslationDirection = .automaticToChinese) throws -> URLRequest {
         let settings = settings.trimmed
         try validate(settings, for: provider)
         var url = try endpoint(for: provider, settings: settings)
@@ -51,60 +52,66 @@ enum TranslationAdapters {
         let account = settings.account
         let timestamp = String(Int(now.timeIntervalSince1970.rounded(.down)))
         let type = provider.details.interface
+        let inputLanguage = direction.source?.rawValue ?? source
+        let target = direction.target
+        let from = languageCode(inputLanguage, for: type, source: true)
+        let to = languageCode(target.rawValue, for: type, source: false)
         var headers = ["Content-Type": "application/json"]
         var body: Data?
         var method = "POST"
 
         switch type {
         case .googleWeb:
-            url.queryItems = query([("client", "gtx"), ("dt", "t"), ("sl", source), ("tl", "zh-CN")])
+            url.queryItems = query([("client", "gtx"), ("dt", "t"), ("sl", from), ("tl", to)])
             headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
             body = form([("q", text)])
         case .googleBrowser:
             headers["Content-Type"] = "application/json+protobuf"
             headers["X-Goog-Api-Key"] = secret
-            body = try json([[[text], source, "zh-CN"], "te_lib"])
+            body = try json([[[text], from, to], "te_lib"])
         case .edge:
-            url.queryItems = query([("to", "zh-Hans"), ("isEnterpriseClient", "false")])
+            url.queryItems = query([("to", to), ("isEnterpriseClient", "false")] + (from == "auto" ? [] : [("from", from)]))
             body = try json([text])
         case .doubaoWeb:
             let service = provider == .doubaoVolc ? "0" : provider == .doubaoMicrosoft ? "3" : "1"
             url.queryItems = doubaoQuery
             headers["Accept"] = "text/event-stream"
             headers["Cookie"] = secret
-            body = try json(["raw_text": [text], "target_lang": "zh", "translate_service": service])
+            body = try json(["raw_text": [text], "target_lang": to, "translate_service": service])
         case .deepL:
             append("/translate", to: &url)
             headers["Authorization"] = "DeepL-Auth-Key \(secret)"
             headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
-            body = form([("text", text), ("target_lang", "ZH-HANS")])
+            body = form([("text", text)] + (from == "auto" ? [] : [("source_lang", from)]) + [("target_lang", to)])
         case .deepLX:
             authorize(secret, headers: &headers)
-            body = try json(["text": text, "source_lang": "auto", "target_lang": "ZH"])
+            body = try json(["text": text, "source_lang": from, "target_lang": to])
         case .transmart:
             authorize(secret, headers: &headers)
             body = try json(["header": ["fn": "auto_translation", "client_key": account], "type": "plain", "model_category": "normal",
-                             "source": ["lang": source, "text_list": [text]], "target": ["lang": "zh"]])
+                             "source": ["lang": from, "text_list": [text]], "target": ["lang": to]])
         case .caiyun:
             append("/translator", to: &url)
             headers["X-Authorization"] = "token \(secret)"
-            body = try json(["source": [text], "trans_type": "\(source)2zh"])
+            body = try json(["source": [text], "trans_type": "\(from)2\(to)"])
         case .googleCloud:
             headers["X-Goog-Api-Key"] = secret
-            body = try json(["q": [text], "target": "zh-CN", "format": "text"])
+            var payload: JSON = ["q": [text], "target": to, "format": "text"]
+            if from != "auto" { payload["source"] = from }
+            body = try json(payload)
         case .niuTrans:
             guard text.utf8.count <= 5_000 else { throw Failure.tooLong }
-            body = try json(["src_text": text, "from": source, "to": "zh", "apikey": secret])
+            body = try json(["src_text": text, "from": from, "to": to, "apikey": secret])
         case .baidu:
             guard text.utf8.count <= 6_000 else { throw Failure.tooLong }
             let signature = Insecure.MD5.hash(data: Data((account + text + salt + secret).utf8)).hexadecimal
-            let fields = [("from", source), ("to", "zh"), ("q", text), ("salt", salt), ("appid", account), ("sign", signature)]
+            let fields = [("from", from), ("to", to), ("q", text), ("salt", salt), ("appid", account), ("sign", signature)]
             url.percentEncodedQuery = String(decoding: form(fields), as: UTF8.self)
             method = "GET"
         case .tencent:
             guard url.path.isEmpty || url.path == "/" else { throw Failure.invalidEndpoint }
             url.path = "/"
-            let payload = try json(["ProjectId": 0, "Source": source, "SourceTextList": [text], "Target": "zh"])
+            let payload = try json(["ProjectId": 0, "Source": from, "SourceTextList": [text], "Target": to])
             let host = (url.host ?? "") + (url.port.map { ":\($0)" } ?? "")
             headers.merge(tencentHeaders(payload: payload, host: host, account: account,
                                          secret: secret, timestamp: timestamp, now: now)) { _, new in new }
@@ -115,7 +122,7 @@ enum TranslationAdapters {
             let input = units.count > 20 ? String(decoding: units.prefix(10), as: UTF16.self) + String(units.count)
                 + String(decoding: units.suffix(10), as: UTF16.self) : text
             let signature = SHA256.hash(data: Data((account + input + salt + timestamp + secret).utf8)).hexadecimal
-            var fields = [(type == .youdaoAI ? "i" : "q", text), ("from", source), ("to", "zh-CHS"),
+            var fields = [(type == .youdaoAI ? "i" : "q", text), ("from", from), ("to", to),
                           ("appKey", account), ("salt", salt), ("curtime", timestamp), ("signType", "v3"), ("sign", signature)]
             if type == .youdaoAI {
                 fields += [("streamType", "full"), ("handleOption", "0")]
@@ -125,12 +132,12 @@ enum TranslationAdapters {
             body = form(fields)
         case .azureTranslator:
             append("/translate", to: &url)
-            url.queryItems = query([("api-version", "3.0"), ("to", "zh-Hans")])
+            url.queryItems = query([("api-version", "3.0"), ("to", to)] + (from == "auto" ? [] : [("from", from)]))
             headers["Ocp-Apim-Subscription-Key"] = secret
             headers["Ocp-Apim-Subscription-Region"] = settings.region.isEmpty ? "eastasia" : settings.region
             body = try json([["text": text]])
         case .chat, .responses, .gemini, .anthropic, .azureChat, .qwenMT, .hyMT:
-            body = try modelBody(text, provider: provider, model: model, secret: secret, url: &url, headers: &headers)
+            body = try modelBody(text, direction: direction, provider: provider, model: model, secret: secret, url: &url, headers: &headers)
         }
 
         guard let address = url.url else { throw Failure.invalidEndpoint }
@@ -141,6 +148,18 @@ enum TranslationAdapters {
         return request
     }
 
+    private static func languageCode(_ language: String, for type: Interface, source: Bool) -> String {
+        switch (type, language) {
+        case (.googleWeb, "zh"), (.googleBrowser, "zh"), (.googleCloud, "zh"): "zh-CN"
+        case (.edge, "zh"), (.azureTranslator, "zh"): "zh-Hans"
+        case (.deepL, "zh"): source ? "ZH" : "ZH-HANS"
+        case (.deepLX, "zh"): "ZH"
+        case (.deepL, "en"), (.deepLX, "en"): "EN"
+        case (.youdao, "zh"), (.youdaoAI, "zh"): "zh-CHS"
+        default: language
+        }
+    }
+
     static func detectionRequest(_ text: String, settings: TranslationSettings) throws -> URLRequest {
         var request = try self.request(text, provider: .transmart, settings: settings)
         request.httpBody = try json(["header": ["fn": "text_analysis", "client_key": settings.account],
@@ -148,9 +167,9 @@ enum TranslationAdapters {
         return request
     }
 
-    private static func modelBody(_ text: String, provider: TranslationProvider, model: String, secret: String,
+    private static func modelBody(_ text: String, direction: TranslationDirection, provider: TranslationProvider, model: String, secret: String,
                                   url: inout URLComponents, headers: inout [String: String]) throws -> Data {
-        let prompt = "请将以下文本翻译为简体中文，保留术语和原有格式，仅输出译文。\n\n\(text)"
+        let prompt = "请将以下\(direction.source?.title ?? "")文本翻译为\(direction.target.title)，保留术语和原有格式，仅输出译文。\n\n\(text)"
         let messages = [["role": "user", "content": prompt]]
         switch provider.details.interface {
         case .responses:
@@ -184,7 +203,7 @@ enum TranslationAdapters {
             append("/chat/completions", to: &url)
             authorize(secret, headers: &headers)
             return try json(["model": model, "stream": false, "messages": [["role": "user", "content": text]],
-                             "translation_options": ["source_lang": "auto", "target_lang": "Chinese"]])
+                             "translation_options": ["source_lang": direction.source?.qwenName ?? "auto", "target_lang": direction.target.qwenName]])
         default:
             append("/chat/completions", to: &url)
             authorize(secret, headers: &headers)
