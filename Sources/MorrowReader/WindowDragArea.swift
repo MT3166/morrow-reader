@@ -10,15 +10,7 @@ struct WindowDragArea: NSViewRepresentable {
 }
 
 final class WindowDragHandle: NSView {
-    override var acceptsFirstResponder: Bool { true }
-
     override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
-        if event.clickCount == 2 {
-            window.makeFirstResponder(self)
-            WindowZoomController.toggle(window)
-        } else {
-            window.performDrag(with: event)
-        }
+        window?.performDrag(with: event)
     }
 }

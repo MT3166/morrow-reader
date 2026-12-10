@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 - 2026-12-10
+
+- Added editable custom outlines for PDFs without an embedded outline. Chapter detection runs locally and handles common two-column layouts and wrapped headings. Custom entries are saved for reopening the same PDF.
+- Added a page thumbnail sidebar with click-to-jump navigation and a highlight that follows the current page.
+- Added saved translation directions for Simplified Chinese and English, with automatic source detection as an option.
+- Separated PDF zoom controls from the titlebar drag area. The percentage button opens zoom presets inside the reader window, including when it is maximized.
+
 ## 0.4.4 - 2026-12-03
 
 - Restored double-click window maximization from the custom titlebar.

@@ -32,5 +32,7 @@ struct ReaderCommands {
 
         var title: String { "\(rawValue)%" }
         var scale: CGFloat { CGFloat(rawValue) / 100 }
+
+        func matches(_ currentScale: CGFloat) -> Bool { abs(currentScale - scale) < 0.001 }
     }
 }

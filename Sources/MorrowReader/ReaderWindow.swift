@@ -7,6 +7,7 @@ struct ReaderWindow: View {
     @AppStorage("showsOutline") private var showsOutline = true
     private var tabContentWidth = State<CGFloat?>(wrappedValue: nil)
     private var finding = State(wrappedValue: false)
+    private var showsZoomOptions = State(wrappedValue: false)
     private var isFinding: Bool {
         get { finding.wrappedValue }
         nonmutating set { finding.wrappedValue = newValue }
@@ -23,12 +24,31 @@ struct ReaderWindow: View {
                 workspace.unlock(selectedID, with: password)
             }, cancelUnlock: {
                 workspace.cancelUnlock(selectedID)
-            }, showsOutline: showsOutline)
+            }, setTranslationDirection: workspace.setTranslationDirection, showsOutline: showsOutline)
             .id(selectedID)
+        }
+        .overlayPreferenceValue(PDFZoomAnchor.self) { anchor in
+            if showsZoomOptions.wrappedValue, let anchor {
+                GeometryReader { geometry in
+                    let button = geometry[anchor]
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: dismissZoomOptions)
+                            .accessibilityHidden(true)
+                        PDFZoomOptions(reader: reader, dismiss: dismissZoomOptions)
+                            .offset(x: min(max(8, button.midX - PDFZoomOptions.width / 2),
+                                           geometry.size.width - PDFZoomOptions.width - 8),
+                                    y: button.maxY + 5)
+                    }
+                }
+            }
         }
         .onChange(of: workspace.selectedID) {
             isFinding = false
+            dismissZoomOptions()
         }
+        .onChange(of: reader.documentID) { dismissZoomOptions() }
         .onReceive(NotificationCenter.default.publisher(for: .readerFindRequested)) { _ in
             if reader.document != nil { isFinding = true }
         }
@@ -40,17 +60,18 @@ struct ReaderWindow: View {
     private var header: some View {
         HStack(spacing: 4) {
             // Leave room for the standard macOS window buttons.
-            dragArea(width: 78)
-            headerButton(showsOutline ? "收起目录" : "展开目录", icon: "sidebar.left") { showsOutline.toggle() }
+            Color.clear.frame(width: 78).accessibilityHidden(true)
+            headerButton(showsOutline ? "收起边栏" : "展开边栏", icon: "sidebar.left") { showsOutline.toggle() }
             if !workspace.tabs.isEmpty { tabList }
             headerButton("打开 PDF（⌘O）", icon: "plus", action: openPDFs)
-            flexibleDragArea
+            WindowDragArea()
+                .frame(minWidth: 36, maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityHidden(true)
             if reader.document != nil { readingControls }
         }
         .padding(.trailing, 8)
         .frame(height: 36)
         .background(Color(nsColor: .windowBackgroundColor))
-        .background { WindowDragArea() }
         .overlay(alignment: .bottom) { Divider() }
     }
 
@@ -78,8 +99,7 @@ struct ReaderWindow: View {
     }
 
     private var readingControls: some View {
-        let percent = "\(Int((reader.zoom * 100).rounded()))%"
-        return HStack(spacing: 3) {
+        HStack(spacing: 3) {
             headerButton("上一页", icon: "chevron.up") { controls.go(toPage: reader.page - 1) }
                 .disabled(reader.page == 0)
             Text("\(reader.page + 1) / \(reader.pageCount)")
@@ -89,17 +109,14 @@ struct ReaderWindow: View {
             headerButton("下一页", icon: "chevron.down") { controls.go(toPage: reader.page + 1) }
                 .disabled(reader.page + 1 >= reader.pageCount)
             Divider().frame(height: 13).padding(.horizontal, 3)
-            headerButton("缩小", icon: "minus.magnifyingglass") { controls.zoomOut() }
-                .disabled(reader.zoom <= PDFControls.minimumZoom + 0.001)
-            ZoomPercentage(percent: percent)
-            headerButton("放大", icon: "plus.magnifyingglass") { controls.zoomIn() }
-                .keyboardShortcut("+")
-                .disabled(reader.zoom >= PDFControls.maximumZoom - 0.001)
+            PDFZoomControl(reader: reader, showsOptions: showsZoomOptions.projectedValue)
         }
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("PDF 阅读工具")
     }
+
+    private func dismissZoomOptions() { showsZoomOptions.wrappedValue = false }
 
     private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -111,20 +128,6 @@ struct ReaderWindow: View {
         .buttonStyle(.borderless)
         .accessibilityLabel(title)
         .help(title)
-    }
-
-    private func dragArea(width: CGFloat) -> some View {
-        WindowDragArea()
-            .frame(width: width, height: 36)
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
-    }
-
-    private var flexibleDragArea: some View {
-        WindowDragArea()
-            .frame(minWidth: 28, maxWidth: .infinity, maxHeight: 36)
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
     }
 
     private func tabItem(_ tab: ReaderTab) -> some View {
@@ -158,20 +161,5 @@ struct ReaderWindow: View {
         .frame(height: 27)
         .background(active ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
                     in: RoundedRectangle(cornerRadius: 5))
-    }
-}
-
-private struct ZoomPercentage: View {
-    let percent: String
-
-    var body: some View {
-        Text(percent)
-            .font(.callout.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .frame(minWidth: 34, minHeight: 26)
-            .fixedSize()
-            .accessibilityLabel("PDF 缩放比例")
-            .accessibilityValue(percent)
-            .help("通过“显示”菜单选择缩放比例")
     }
 }

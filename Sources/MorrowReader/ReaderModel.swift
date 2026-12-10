@@ -1,3 +1,5 @@
+import AppKit
+import CryptoKit
 import Foundation
 import Observation
 import PDFKit
@@ -19,6 +21,7 @@ struct TranslationRequest: Identifiable {
     let selection: ReaderSelection
     let provider: TranslationProvider
     let settings: TranslationSettings
+    let direction: TranslationDirection
 }
 
 enum TranslationState: Equatable {
@@ -64,16 +67,27 @@ struct OutlineEntry: Identifiable {
 @MainActor @Observable
 final class ReaderModel {
     @ObservationIgnored let controls = PDFControls()
+    @ObservationIgnored private let pageThumbnails: NSCache<NSNumber, NSImage> = {
+        let cache = NSCache<NSNumber, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
     private(set) var document: PDFDocument?
     private(set) var documentID = UUID()
     private(set) var title = "Morrow Reader"
     private(set) var outline: [OutlineEntry] = []
+    private(set) var customOutline: [CustomOutlineChapter] = []
+    private(set) var isGeneratingOutline = false
+    private(set) var foundNoOutlineChapters = false
+    @ObservationIgnored var onCustomOutlineChange: (([CustomOutlineChapter]) -> Void)?
+    @ObservationIgnored private var outlineGeneration: Task<Bool, Never>?
     private(set) var selection: ReaderSelection?
     private(set) var request: TranslationRequest?
     private(set) var translation: TranslationState = .idle
     private(set) var translationProvider: TranslationProvider
     private(set) var approvedProviders: Set<TranslationProvider>
     private(set) var translationSettings: TranslationSettings
+    private(set) var translationDirection: TranslationDirection
     private(set) var isSample = false
     var page = 0
     var zoom = 1.0
@@ -84,15 +98,17 @@ final class ReaderModel {
     @ObservationIgnored private(set) var readingPosition: PDFReadingPosition?
 
     var pageCount: Int { document?.pageCount ?? 0 }
+    var canCustomizeOutline: Bool { document != nil && (outline.isEmpty || !customOutline.isEmpty) }
     var isTranslationEnabled: Bool { approvedProviders.contains(translationProvider) && isTranslationConfigured }
     var isTranslationConfigured: Bool { (try? TranslationAdapters.validate(translationSettings, for: translationProvider)) != nil }
     static let sampleSentence = "Reading is a way of paying attention."
 
     init(translationProvider: TranslationProvider = .bilibili, approvedProviders: Set<TranslationProvider> = [],
-         translationSettings: TranslationSettings = .init()) {
+         translationSettings: TranslationSettings = .init(), translationDirection: TranslationDirection = .automaticToChinese) {
         self.translationProvider = translationProvider
         self.approvedProviders = approvedProviders
         self.translationSettings = translationSettings
+        self.translationDirection = translationDirection
     }
 
     func openSample() {
@@ -102,17 +118,22 @@ final class ReaderModel {
             return
         }
         install(sample, title: "Reading Sample.pdf", sample: true)
-        selection = ReaderSelection(text: Self.sampleSentence, page: 0)
-        translation = .translated("阅读是一种留心体察的方式。")
+        if translationDirection == .automaticToChinese || translationDirection == .englishToChinese {
+            selection = ReaderSelection(text: Self.sampleSentence, page: 0)
+            translation = .translated("阅读是一种留心体察的方式。")
+        }
     }
 
-    func open(url: URL) {
+    func open(url: URL) -> Data? {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
-            open(data: try Data(contentsOf: url), title: url.lastPathComponent)
+            let data = try Data(contentsOf: url)
+            open(data: data, title: url.lastPathComponent)
+            return Data(SHA256.hash(data: data))
         } catch {
             errorMessage = "无法读取该文件。请检查文件是否仍可访问。"
+            return nil
         }
     }
 
@@ -152,14 +173,87 @@ final class ReaderModel {
             return
         }
         cancelUnlock()
+        cancelOutlineGeneration()
         self.document = document
+        pageThumbnails.removeAllObjects()
         documentID = UUID()
         readingPosition = nil
         self.title = title
         outline = OutlineEntry.entries(in: document)
+        customOutline = []
+        foundNoOutlineChapters = false
         page = 0
         isSample = sample
         select(nil, page: 0)
+    }
+
+    func thumbnail(for index: Int) -> NSImage? {
+        guard (0..<pageCount).contains(index) else { return nil }
+        let key = NSNumber(value: index)
+        if let image = pageThumbnails.object(forKey: key) { return image }
+        guard let page = document?.page(at: index) else { return nil }
+        let image = page.thumbnail(of: NSSize(width: 352, height: 384), for: .cropBox)
+        pageThumbnails.setObject(image, forKey: key)
+        return image
+    }
+
+    @discardableResult
+    func generateCustomOutline(replacingExisting: Bool = false) -> Task<Bool, Never>? {
+        guard canCustomizeOutline, customOutline.isEmpty || replacingExisting, !isGeneratingOutline,
+              let document else { return nil }
+        let installedID = documentID
+        foundNoOutlineChapters = false
+        isGeneratingOutline = true
+        let generation = Task { [weak self] in
+            let chapters = await ChapterDetector.detect(in: document)
+            guard let self, documentID == installedID, !Task.isCancelled else { return false }
+            outlineGeneration = nil
+            isGeneratingOutline = false
+            foundNoOutlineChapters = chapters.isEmpty
+            if !chapters.isEmpty { setCustomOutline(chapters, save: true) }
+            return !chapters.isEmpty
+        }
+        outlineGeneration = generation
+        return generation
+    }
+
+    func cancelOutlineGeneration() {
+        outlineGeneration?.cancel()
+        outlineGeneration = nil
+        isGeneratingOutline = false
+    }
+
+    func saveCustomChapter(title: String, pageIndex: Int, replacing id: UUID? = nil) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canCustomizeOutline, !isGeneratingOutline, !title.isEmpty, (0..<pageCount).contains(pageIndex) else { return }
+        var chapters = customOutline
+        if let id {
+            guard let index = chapters.firstIndex(where: { $0.id == id }) else { return }
+            if chapters[index].pageIndex != pageIndex { chapters[index].point = nil }
+            chapters[index].title = title
+            chapters[index].pageIndex = pageIndex
+        } else {
+            chapters.append(CustomOutlineChapter(title: title, pageIndex: pageIndex))
+        }
+        setCustomOutline(chapters, save: true)
+        foundNoOutlineChapters = false
+    }
+
+    func removeCustomChapter(id: UUID) {
+        guard !isGeneratingOutline, customOutline.contains(where: { $0.id == id }) else { return }
+        setCustomOutline(customOutline.filter { $0.id != id }, save: true)
+    }
+
+    func restoreCustomOutline(_ chapters: [CustomOutlineChapter]) {
+        guard canCustomizeOutline else { return }
+        setCustomOutline(chapters.filter { (0..<pageCount).contains($0.pageIndex) }, save: false)
+    }
+
+    private func setCustomOutline(_ chapters: [CustomOutlineChapter], save: Bool) {
+        guard let document else { return }
+        customOutline = chapters.sorted { $0.pageIndex < $1.pageIndex }
+        outline = customOutline.compactMap { $0.entry(in: document) }
+        if save { onCustomOutlineChange?(customOutline) }
     }
 
     func rememberPresentation() {
@@ -180,12 +274,20 @@ final class ReaderModel {
     }
 
     func syncTranslationPreferences(from reader: ReaderModel) {
-        let changedService = translationProvider != reader.translationProvider || translationSettings != reader.translationSettings
+        let changedPreferences = translationProvider != reader.translationProvider || translationSettings != reader.translationSettings ||
+            translationDirection != reader.translationDirection
         let wasEnabled = isTranslationEnabled
         translationProvider = reader.translationProvider
         translationSettings = reader.translationSettings
         approvedProviders = reader.approvedProviders
-        if changedService || isTranslationEnabled != wasEnabled { retryTranslation() }
+        translationDirection = reader.translationDirection
+        if changedPreferences || isTranslationEnabled != wasEnabled { retryTranslation() }
+    }
+
+    func useTranslationDirection(_ direction: TranslationDirection) {
+        guard direction != translationDirection else { return }
+        translationDirection = direction
+        retryTranslation()
     }
 
     func select(_ text: String?, page: Int) {
@@ -223,7 +325,8 @@ final class ReaderModel {
             translation = .idle
             return
         }
-        request = TranslationRequest(selection: selection, provider: translationProvider, settings: translationSettings)
+        request = TranslationRequest(selection: selection, provider: translationProvider, settings: translationSettings,
+                                     direction: translationDirection)
         translation = .loading
     }
 

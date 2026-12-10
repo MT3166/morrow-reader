@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TranslationPane: View {
     var model: ReaderModel
+    let setDirection: @MainActor (TranslationDirection) -> Void
     private var copyState = State<String?>(wrappedValue: nil)
     private var configurationProvider = State<TranslationProvider?>(wrappedValue: nil)
     private var storageError = State<String?>(wrappedValue: nil)
@@ -38,7 +39,7 @@ struct TranslationPane: View {
                         Divider()
                         VStack(alignment: .leading, spacing: 13) {
                             HStack {
-                                sectionLabel("简体中文")
+                                sectionLabel(model.translationDirection.target.title)
                                 Spacer()
                                 if case let .translated(text) = model.translation {
                                     Button {
@@ -129,6 +130,12 @@ struct TranslationPane: View {
                     .help("配置当前服务")
                 }
             }
+            Picker("翻译方向", selection: Binding(get: { model.translationDirection }, set: { setDirection($0) })) {
+                ForEach(TranslationDirection.allCases) { direction in
+                    Text(direction.title).tag(direction)
+                }
+            }
+            .pickerStyle(.menu)
             if let error = storageError.wrappedValue {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }

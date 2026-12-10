@@ -3,21 +3,30 @@ import AppKit
 @MainActor
 final class WindowTitlebarMonitor {
     private var monitor: Any?
+    private var doubleClick = WindowTitlebarDoubleClick()
 
     init() {
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            guard let window = event.window,
-                  WindowTitlebarDoubleClickPolicy.shouldZoom(event: event, window: window) else {
-                return event
-            }
-            WindowZoomController.toggle(window)
-            return nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.doubleClick.consume(event) == true ? nil : event
         }
     }
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+    }
+}
+
+@MainActor
+struct WindowTitlebarDoubleClick {
+    private weak var previousHandle: WindowDragHandle?
+
+    mutating func consume(_ event: NSEvent) -> Bool {
+        let handle = event.window.flatMap { WindowTitlebarHitTesting.dragHandle(for: event, in: $0) }
+        defer { previousHandle = handle }
+        guard event.clickCount == 2, let handle, handle === previousHandle, let window = handle.window else { return false }
+        WindowZoomController.toggle(window)
+        return true
     }
 }
 
@@ -68,36 +77,25 @@ enum WindowZoomController {
     }
 }
 
-enum WindowTitlebarDoubleClickPolicy {
-    static let titlebarHeight: CGFloat = 36
-
+enum WindowTitlebarHitTesting {
     @MainActor
-    static func shouldZoom(event: NSEvent, window: NSWindow) -> Bool {
+    static func dragHandle(for event: NSEvent, in window: NSWindow) -> WindowDragHandle? {
         guard event.type == .leftMouseDown,
-              event.clickCount == 2,
               event.window === window,
-              window.identifier?.rawValue == "reader",
-              let contentView = window.contentView else { return false }
+              window.identifier?.rawValue == "reader", window.attachedSheet == nil,
+              !window.styleMask.contains(.fullScreen),
+              let contentView = window.contentView else { return nil }
 
-        let point = contentView.convert(event.locationInWindow, from: nil)
-        let bounds = contentView.bounds
-        let isInTitlebar = contentView.isFlipped
-            ? point.y >= 0 && point.y < titlebarHeight
-            : point.y >= bounds.maxY - titlebarHeight && point.y < bounds.maxY
-        guard point.x >= 0, point.x < bounds.maxX, isInTitlebar else { return false }
-
-        return !containsInteractiveControl(contentView.hitTest(point))
+        return dragHandle(in: contentView, at: event.locationInWindow)
     }
 
     @MainActor
-    private static func containsInteractiveControl(_ view: NSView?) -> Bool {
-        var candidate = view
-        while let current = candidate {
-            if current is NSControl || current is NSTextView || current is NSScroller {
-                return true
-            }
-            candidate = current.superview
+    private static func dragHandle(in view: NSView, at point: NSPoint) -> WindowDragHandle? {
+        guard !view.isHidden, view.bounds.contains(view.convert(point, from: nil)) else { return nil }
+        if let handle = view as? WindowDragHandle { return handle }
+        for child in view.subviews.reversed() {
+            if let handle = dragHandle(in: child, at: point) { return handle }
         }
-        return false
+        return nil
     }
 }
