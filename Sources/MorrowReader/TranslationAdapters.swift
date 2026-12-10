@@ -46,13 +46,16 @@ enum TranslationAdapters {
                         direction: TranslationDirection = .automaticToChinese) throws -> URLRequest {
         let settings = settings.trimmed
         try validate(settings, for: provider)
+        let inputLanguage = direction.source?.rawValue ?? source
+        if SharedTranslation.providers[provider.rawValue] != nil {
+            return try SharedTranslation.request(text, provider: provider, settings: settings, source: inputLanguage, direction: direction)
+        }
         var url = try endpoint(for: provider, settings: settings)
         let model = settings.model(for: provider)
         let secret = settings.secret
         let account = settings.account
         let timestamp = String(Int(now.timeIntervalSince1970.rounded(.down)))
         let type = provider.details.interface
-        let inputLanguage = direction.source?.rawValue ?? source
         let target = direction.target
         let from = languageCode(inputLanguage, for: type, source: true)
         let to = languageCode(target.rawValue, for: type, source: false)
@@ -61,17 +64,12 @@ enum TranslationAdapters {
         var method = "POST"
 
         switch type {
-        case .googleWeb:
-            url.queryItems = query([("client", "gtx"), ("dt", "t"), ("sl", from), ("tl", to)])
-            headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
-            body = form([("q", text)])
+        case .googleWeb, .edge:
+            throw Failure.invalidResponse
         case .googleBrowser:
             headers["Content-Type"] = "application/json+protobuf"
             headers["X-Goog-Api-Key"] = secret
             body = try json([[[text], from, to], "te_lib"])
-        case .edge:
-            url.queryItems = query([("to", to), ("isEnterpriseClient", "false")] + (from == "auto" ? [] : [("from", from)]))
-            body = try json([text])
         case .doubaoWeb:
             let service = provider == .doubaoVolc ? "0" : provider == .doubaoMicrosoft ? "3" : "1"
             url.queryItems = doubaoQuery
@@ -150,8 +148,8 @@ enum TranslationAdapters {
 
     private static func languageCode(_ language: String, for type: Interface, source: Bool) -> String {
         switch (type, language) {
-        case (.googleWeb, "zh"), (.googleBrowser, "zh"), (.googleCloud, "zh"): "zh-CN"
-        case (.edge, "zh"), (.azureTranslator, "zh"): "zh-Hans"
+        case (.googleBrowser, "zh"), (.googleCloud, "zh"): "zh-CN"
+        case (.azureTranslator, "zh"): "zh-Hans"
         case (.deepL, "zh"): source ? "ZH" : "ZH-HANS"
         case (.deepLX, "zh"): "ZH"
         case (.deepL, "en"), (.deepLX, "en"): "EN"
@@ -207,14 +205,7 @@ enum TranslationAdapters {
         default:
             append("/chat/completions", to: &url)
             authorize(secret, headers: &headers)
-            var payload: JSON = ["model": model, "messages": messages, "stream": false]
-            if provider == .bilibili {
-                headers["User-Agent"] = "Index-Translate-Client/1.0"
-                payload["temperature"] = 0
-                payload["max_tokens"] = 4096
-                payload["chat_template_kwargs"] = ["enable_thinking": false]
-            }
-            return try json(payload)
+            return try json(["model": model, "messages": messages, "stream": false])
         }
     }
 

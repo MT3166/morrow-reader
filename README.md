@@ -1,6 +1,6 @@
 # Morrow Reader
 
-Morrow Reader 是一款 macOS PDF 阅读器。左侧可以通过目录或页面缩略图导航，中间保留原文，右侧显示所选原文和译文。
+Morrow Reader 是一款支持 macOS 的 PDF 阅读器，并提供 Windows 11 x64 预览版。左侧可以通过目录或页面缩略图导航，中间保留原文，右侧显示所选原文和译文。
 
 Morrow Reader 是开源软件，采用 [MIT License](LICENSE)。
 
@@ -14,7 +14,7 @@ Morrow Reader 是开源软件，采用 [MIT License](LICENSE)。
 - 支持加密 PDF、最近打开文件和应用重启后的会话恢复。
 - 使用 macOS Keychain 保存需要配置的翻译服务凭据。
 
-## 打开应用
+## macOS
 
 从 [GitHub Releases](https://github.com/MT3166/morrow-reader/releases) 下载 DMG，打开后把 Morrow Reader 拖到「应用程序」文件夹。当前下载面向 Apple Silicon 和 macOS 15 或更新版本。
 
@@ -68,6 +68,23 @@ open 'dist/Morrow Reader.app'
 
 首次启动会展示四页示例 PDF 和一条标记为示例的译文，也可以在「文件 → 打开阅读示例」重新打开。扫描件可以正常阅读，划词需要 PDF 包含文字层。
 
+## Windows 11 x64 预览版
+
+Windows 客户端使用 Electron 和 PDF.js，支持打开或拖入多个本地 PDF、翻页、缩放、适合宽度、查找、目录、缩略图及加密 PDF。可拖动两侧分隔线、收起导航栏，也可为无内置目录的 PDF 生成并编辑目录。工具栏的时钟按钮打开最近文件。应用会恢复关闭前的各个标签、页内位置和缩放比例。
+
+右栏可选择 Google 翻译、Bing 或哔哩哔哩翻译，支持简体中文、英语及自动识别源语言。首次启用某个服务后，划词才会发起 API 请求。扫描件可阅读，划词、查找和自动目录需要 PDF 文字层。
+
+使用 Node.js 22.13 以上的 22.x 版本，或 24 以上的版本，从仓库根目录运行：
+
+```sh
+npm --prefix windows ci
+npm --prefix windows test
+npm --prefix windows start
+npm --prefix windows run package
+```
+
+在 Windows 上运行 `start` 即可进行本地开发。`package` 生成 `dist/windows/Morrow Reader-win32-x64/`。将该目录整体带到 Windows 11 x64，运行其中的 `MorrowReader.exe`。当前为免安装预览版。交叉构建时可用环境变量 `MORROW_ELECTRON_ZIP_DIR` 指向本地已校验的 Electron 发布 ZIP 所在目录。
+
 ## 隐私
 
 PDF 文件在本机读取和渲染。启用翻译服务后，当前划选的文字会发送给所选服务。使用彩云小译自动识别少于 12 个字符的选区时，应用可在本机读取当前页开头最多 1,000 个字符来识别源语言，翻译请求提交的是选区文字和识别出的语言。搜索词、阅读位置和最近打开记录留在本机。翻译凭据保存在 macOS Keychain。
@@ -76,7 +93,9 @@ PDF 文件在本机读取和渲染。启用翻译服务后，当前划选的文�
 
 | 路径 | 内容 |
 | --- | --- |
-| `Sources/MorrowReader/` | macOS 应用、PDF 阅读和翻译服务实现 |
+| `Sources/MorrowReader/` | macOS SwiftUI、AppKit 和 PDFKit 客户端及其他翻译服务 |
+| `Sources/MorrowReader/Resources/translation-core.js` | macOS 与 Windows 共享的 Google、Bing、哔哩哔哩协议实现 |
+| `windows/` | Electron 和 PDF.js 客户端、会话存储、测试和打包脚本 |
 | `Tests/MorrowReaderTests/` | 模型、工作区、查找、布局和翻译适配器等测试 |
 | `scripts/` | 构建、测试、图标和示例文档脚本 |
 | `docs/` | 设计与实施记录 |

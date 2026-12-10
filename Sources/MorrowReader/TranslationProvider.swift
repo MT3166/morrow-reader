@@ -33,13 +33,13 @@ enum TranslationProvider: String, CaseIterable, Identifiable {
 
     var details: ProviderDetails {
         switch self {
-        case .google: .init("Google 翻译", .googleWeb, "https://translate.googleapis.com/translate_a/t", builtIn: true)
+        case .google: sharedDetails(.googleWeb)
         case .googleBrowser: .init("Google 翻译 2", .googleBrowser, "https://translate-pa.googleapis.com/v1/translateHtml", builtIn: true)
-        case .bing: .init("Bing（微软翻译）", .edge, "https://edge.microsoft.com/translate/translatetext", builtIn: true)
+        case .bing: sharedDetails(.edge)
         case .doubao: .init("豆包翻译", .doubaoWeb, Self.doubaoEndpoint, builtIn: true)
         case .doubaoVolc: .init("豆包 · 火山翻译", .doubaoWeb, Self.doubaoEndpoint, builtIn: true)
         case .doubaoMicrosoft: .init("豆包 · 微软翻译", .doubaoWeb, Self.doubaoEndpoint, builtIn: true)
-        case .bilibili: .init("哔哩哔哩翻译", .chat, "https://index-translate.bilibili.com/v1", "Index-Translate-35B-A3B", builtIn: true)
+        case .bilibili: sharedDetails(.chat)
         case .deepL: .init("DeepL", .deepL, "https://api-free.deepl.com/v2")
         case .deepLX: .init("DeepLX", .deepLX, "")
         case .deepSeek: .init("DeepSeek", .chat, "https://api.deepseek.com/v1", "deepseek-chat")
@@ -72,6 +72,13 @@ enum TranslationProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    private func sharedDetails(_ interface: ProviderDetails.Interface) -> ProviderDetails {
+        guard let provider = SharedTranslation.providers[rawValue] else {
+            preconditionFailure("Missing bundled translation provider: \(rawValue)")
+        }
+        return .init(provider.name, interface, provider.endpoint, provider.model, builtIn: true)
+    }
+
     private static let doubaoEndpoint = "https://www.doubao.com/samantha/plugin/stream_article_translate"
 
     var usesModel: Bool {
@@ -93,7 +100,7 @@ enum TranslationProvider: String, CaseIterable, Identifiable {
     var isConfigurable: Bool { allowsEndpoint || usesModel || requiresSecret }
 
     var maximumLength: Int {
-        if self == .bilibili { return 4_000 }
+        if let provider = SharedTranslation.providers[rawValue] { return provider.maximumLength }
         return switch details.interface {
         case .googleWeb, .googleBrowser, .edge: 1_800
         case .doubaoWeb: 4_000

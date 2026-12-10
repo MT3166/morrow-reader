@@ -6,6 +6,9 @@ enum TranslationResponse {
     private typealias Object = [String: Any]
 
     static func text(from data: Data, provider: TranslationProvider) throws -> String {
+        if SharedTranslation.providers[provider.rawValue] != nil {
+            return try SharedTranslation.text(from: data, provider: provider)
+        }
         let type = provider.details.interface
         if type == .youdaoAI || type == .doubaoWeb {
             return try streamedText(data, isDoubao: type == .doubaoWeb)
@@ -16,12 +19,11 @@ enum TranslationResponse {
         let result: String?
 
         switch type {
-        case .googleWeb, .googleBrowser:
-            let groups = json as? [Any]
-            let rows = type == .googleBrowser ? groups?.first as? [Any] : groups
+        case .googleBrowser:
+            let rows = (json as? [Any])?.first as? [Any]
             let item = rows?.first
             result = decodeEntities((item as? [Any])?.first as? String ?? item as? String)
-        case .edge, .azureTranslator:
+        case .azureTranslator:
             let group = (json as? [Object])?.first
             result = (group?["translations"] as? [Object])?.first?["text"] as? String
         case .deepL:
@@ -67,7 +69,7 @@ enum TranslationResponse {
         case .anthropic:
             if object["stop_reason"] as? String == "max_tokens" { throw Failure.tooLong }
             result = textParts(object["content"] as? [Object] ?? [], type: "text")
-        case .youdaoAI, .doubaoWeb:
+        case .googleWeb, .edge, .youdaoAI, .doubaoWeb:
             throw Failure.invalidResponse
         }
         return try nonEmpty(result)
