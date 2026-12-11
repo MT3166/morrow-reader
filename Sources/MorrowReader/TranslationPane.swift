@@ -5,7 +5,7 @@ struct TranslationPane: View {
     var model: ReaderModel
     let setDirection: @MainActor (TranslationDirection) -> Void
     private var copyState = State<String?>(wrappedValue: nil)
-    private var configurationProvider = State<TranslationProvider?>(wrappedValue: nil)
+    private var configurationProvider = State<String?>(wrappedValue: nil)
     private var showsDoubaoSignIn = State(wrappedValue: false)
     private var storageError = State<String?>(wrappedValue: nil)
     private let settingsStore = TranslationSettingsStore()
@@ -107,7 +107,7 @@ struct TranslationPane: View {
             get: { configurationProvider.wrappedValue != nil },
             set: { if !$0 { configurationProvider.wrappedValue = nil } }
         )) {
-            if let provider = configurationProvider.wrappedValue {
+            if let selection = configurationProvider.wrappedValue, let provider = TranslationProvider(rawValue: selection) {
                 ProviderConfigurationView(provider: provider, settings: model.translationSettings) { settings in
                     if model.approvedProviders.contains(provider),
                        settings.endpoint(for: provider) != model.translationSettings.endpoint(for: provider) {
@@ -156,7 +156,7 @@ struct TranslationPane: View {
                     }
                     .controlSize(.small)
                 } else if model.translationProvider.isConfigurable {
-                    Button { configurationProvider.wrappedValue = model.translationProvider } label: {
+                    Button { configurationProvider.wrappedValue = model.translationProvider.rawValue } label: {
                         Label("配置当前服务", systemImage: "gearshape")
                             .labelStyle(.iconOnly)
                     }
@@ -202,7 +202,7 @@ struct TranslationPane: View {
             } else if provider.requiresSignIn {
                 Button("登录豆包") { showsDoubaoSignIn.wrappedValue = true }
             } else {
-                Button("配置服务…") { configurationProvider.wrappedValue = provider }
+                Button("配置服务…") { configurationProvider.wrappedValue = provider.rawValue }
             }
         }
     }

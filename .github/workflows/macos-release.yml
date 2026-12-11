@@ -15,6 +15,8 @@ jobs:
   package:
     runs-on: macos-15
     timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Verify architecture and release version
@@ -22,6 +24,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           test "$(uname -m)" = arm64
+          xcodebuild -version
           version=$(sed -n 's/.*CFBundleShortVersionString<\/key><string>\([^<]*\)<\/string>.*/\1/p' scripts/build-app.sh)
           test "$RELEASE_VERSION" = "$version"
       - name: Test and package
