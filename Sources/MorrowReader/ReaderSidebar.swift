@@ -66,6 +66,12 @@ private struct PageThumbnailRow: View {
     let isCurrent: Bool
     private var image = State<NSImage?>(wrappedValue: nil)
 
+    init(model: ReaderModel, page: Int, isCurrent: Bool) {
+        self.model = model
+        self.page = page
+        self.isCurrent = isCurrent
+    }
+
     var body: some View {
         Button { model.controls.go(toPage: page) } label: {
             VStack(spacing: 7) {

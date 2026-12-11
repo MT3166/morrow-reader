@@ -7,6 +7,12 @@ struct PDFSearchBar: View {
     let dismiss: () -> Void
     private var results = State(wrappedValue: PDFSearchResults.empty)
 
+    init(controls: PDFControls, query: Binding<String>, dismiss: @escaping () -> Void) {
+        self.controls = controls
+        self._query = query
+        self.dismiss = dismiss
+    }
+
     private var currentResults: PDFSearchResults {
         get { results.wrappedValue }
         nonmutating set { results.wrappedValue = newValue }

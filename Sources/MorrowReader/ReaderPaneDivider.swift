@@ -8,6 +8,14 @@ struct ReaderPaneDivider: View {
     let resize: (CGFloat) -> Void
     private var hovered = State(wrappedValue: false)
 
+    init(title: String, width: CGFloat, isDragging: Bool, increment: CGFloat, resize: @escaping (CGFloat) -> Void) {
+        self.title = title
+        self.width = width
+        self.isDragging = isDragging
+        self.increment = increment
+        self.resize = resize
+    }
+
     var body: some View {
         Rectangle()
             .fill(hovered.wrappedValue || isDragging ? Color.accentColor : Color(nsColor: .separatorColor))
