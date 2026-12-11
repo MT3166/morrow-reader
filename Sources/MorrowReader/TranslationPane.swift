@@ -103,16 +103,21 @@ struct TranslationPane: View {
         }) {
             DoubaoSignInView(session: model.doubaoSession)
         }
-        .sheet(item: configurationProvider.projectedValue) { provider in
-            ProviderConfigurationView(provider: provider, settings: model.translationSettings) { settings in
-                if model.approvedProviders.contains(provider),
-                   settings.endpoint(for: provider) != model.translationSettings.endpoint(for: provider) {
-                    let approved = model.approvedProviders.subtracting([provider]).map(\.rawValue).sorted()
-                    UserDefaults.standard.set(approved, forKey: "approvedTranslationProviders")
+        .sheet(isPresented: Binding(
+            get: { configurationProvider.wrappedValue != nil },
+            set: { if !$0 { configurationProvider.wrappedValue = nil } }
+        )) {
+            if let provider = configurationProvider.wrappedValue {
+                ProviderConfigurationView(provider: provider, settings: model.translationSettings) { settings in
+                    if model.approvedProviders.contains(provider),
+                       settings.endpoint(for: provider) != model.translationSettings.endpoint(for: provider) {
+                        let approved = model.approvedProviders.subtracting([provider]).map(\.rawValue).sorted()
+                        UserDefaults.standard.set(approved, forKey: "approvedTranslationProviders")
+                    }
+                    try settingsStore.save(settings, for: provider)
+                    model.setTranslationSettings(settings)
+                    storageError.wrappedValue = nil
                 }
-                try settingsStore.save(settings, for: provider)
-                model.setTranslationSettings(settings)
-                storageError.wrappedValue = nil
             }
         }
     }
