@@ -1,0 +1,36 @@
+name: Build macOS release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the v prefix
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify architecture and release version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          test "$(uname -m)" = arm64
+          version=$(sed -n 's/.*CFBundleShortVersionString<\/key><string>\([^<]*\)<\/string>.*/\1/p' scripts/build-app.sh)
+          test "$RELEASE_VERSION" = "$version"
+      - name: Test and package
+        run: |
+          ./scripts/test.sh
+          ./scripts/build-app.sh
+          ./scripts/package-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morrow-reader-macos-arm64
+          path: dist/release/*
+          if-no-files-found: error

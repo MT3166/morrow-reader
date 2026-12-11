@@ -14,42 +14,44 @@
     <button id="toggle-navigation" class="icon-button" data-icon="sidebar" title="隐藏导航栏" aria-label="导航栏" aria-controls="navigation" aria-pressed="true"></button>
     <div class="tab-group">
       <div id="tabs" class="tabs" role="tablist" aria-label="打开的 PDF"></div>
-      <button id="open" class="icon-button open-button" data-icon="plus" title="打开 PDF（Ctrl+O）" aria-label="打开 PDF"></button>
+      <button id="open" class="icon-button open-button" data-icon="folder" title="打开 PDF（Ctrl+O）" aria-label="打开 PDF"></button>
       <button id="recent-toggle" class="icon-button" data-icon="history" title="最近打开" aria-label="最近打开" aria-controls="recent-menu" aria-expanded="false"></button>
       <div id="recent-menu" class="recent-menu" hidden>
-        <div class="menu-heading"><strong>最近打开</strong><button id="recent-clear" class="quiet-button">清除记录</button></div>
+        <div class="menu-heading"><strong class="icon-label" data-icon="history">最近打开</strong><button id="recent-clear" class="quiet-button">清除记录</button></div>
         <div id="recent-list"></div>
       </div>
     </div>
     <div class="toolbar-spacer"></div>
-    <div class="read-controls" aria-label="阅读工具">
-      <button id="previous-page" class="icon-button page-step" data-icon="up" title="上一页" aria-label="上一页" disabled></button>
-      <label class="page-label"><span class="visually-hidden">页码</span><input id="page" type="text" inputmode="numeric" value="1" disabled></label>
-      <span id="page-count" class="muted">/ —</span>
-      <button id="next-page" class="icon-button page-step" data-icon="down" title="下一页" aria-label="下一页" disabled></button>
-      <div class="toolbar-rule"></div>
-      <button id="zoom-out" class="icon-button" data-icon="minus" title="缩小（Ctrl+−）" aria-label="缩小" disabled></button>
-      <select id="zoom" aria-label="缩放比例" disabled>
-        <option value="page-width">适合宽度</option>
-        <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option>
-        <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
-        <option value="3">300%</option><option value="4">400%</option>
-      </select>
-      <button id="zoom-in" class="icon-button" data-icon="plus" title="放大（Ctrl++）" aria-label="放大" disabled></button>
-      <div class="toolbar-rule"></div>
+    <div class="read-controls" role="group" aria-label="阅读工具">
+      <div class="tool-group" role="group" aria-label="翻页">
+        <button id="previous-page" class="icon-button" data-icon="up" title="上一页" aria-label="上一页" disabled></button>
+        <label class="page-label"><span class="visually-hidden">页码</span><input id="page" type="text" inputmode="numeric" value="1" disabled></label>
+        <span id="page-count" class="muted">/ —</span>
+        <button id="next-page" class="icon-button" data-icon="down" title="下一页" aria-label="下一页" disabled></button>
+      </div>
+      <div class="tool-group" role="group" aria-label="缩放">
+        <button id="zoom-out" class="icon-button" data-icon="minus" title="缩小（Ctrl+−）" aria-label="缩小" disabled></button>
+        <select id="zoom" aria-label="缩放比例" disabled>
+          <option value="page-width">适合宽度</option>
+          <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option>
+          <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
+          <option value="3">300%</option><option value="4">400%</option>
+        </select>
+        <button id="zoom-in" class="icon-button" data-icon="plus" title="放大（Ctrl++）" aria-label="放大" disabled></button>
+      </div>
       <button id="find-toggle" class="icon-button" data-icon="search" title="查找（Ctrl+F）" aria-label="查找" aria-expanded="false" aria-controls="find-bar" disabled></button>
     </div>
   </header>
 
   <div id="workspace" class="workspace">
     <aside id="navigation" class="navigation" aria-label="文档导航">
-      <div class="nav-switch" aria-label="导航视图">
-        <button id="mode-outline" aria-pressed="true">目录</button>
-        <button id="mode-pages" aria-pressed="false">页面</button>
+      <div class="nav-switch" role="group" aria-label="导航视图">
+        <button id="mode-outline" class="icon-label" data-icon="list" aria-pressed="true">目录</button>
+        <button id="mode-pages" class="icon-label" data-icon="pages" aria-pressed="false">页面</button>
       </div>
       <div id="outline-tools" class="outline-tools" hidden>
-        <button id="generate-outline" class="quiet-button">生成目录</button>
-        <button id="add-outline" class="quiet-button">添加章节</button>
+        <button id="generate-outline" class="quiet-button icon-label" data-icon="list"><span>生成目录</span></button>
+        <button id="add-outline" class="quiet-button icon-label" data-icon="plus">添加章节</button>
       </div>
       <div id="navigation-content" class="navigation-content"></div>
     </aside>
@@ -58,12 +60,17 @@
     <main id="reading" class="reading" aria-label="PDF 原文" role="tabpanel" tabindex="-1">
       <div id="pdf-container" tabindex="0" aria-label="PDF 页面" hidden><div id="pdf-viewer" class="pdfViewer"></div></div>
       <div id="document-status" class="document-status">
+        <div class="reader-illustration" aria-hidden="true">
+          <div class="illustration-sheet illustration-source"><i></i><i></i><i></i></div>
+          <span class="illustration-arrow" data-icon="arrow"></span>
+          <div class="illustration-sheet illustration-translation"><i></i><i></i><i></i></div>
+        </div>
         <h1>打开 PDF</h1>
         <p>选择本地文件，或将 PDF 拖到这里。</p>
-        <div class="status-actions"><button id="home-open" class="primary-button">选择文件</button><button id="sample" class="quiet-button">打开阅读示例</button></div>
+        <div class="status-actions"><button id="home-open" class="primary-button icon-label" data-icon="folder">选择文件</button><button id="sample" class="quiet-button icon-label" data-icon="book">打开阅读示例</button></div>
       </div>
-      <div id="loading-status" class="document-status" role="status" hidden>正在读取 PDF…</div>
-      <div id="error-status" class="document-status" hidden><h1>无法打开 PDF</h1><p id="document-error"></p><button id="retry-document" class="primary-button">重新读取</button></div>
+      <div id="loading-status" class="document-status" role="status" hidden><span class="status-symbol loading-symbol" data-icon="refresh"></span>正在读取 PDF…</div>
+      <div id="error-status" class="document-status" hidden><span class="status-symbol error-symbol" data-icon="alert"></span><h1>无法打开 PDF</h1><p id="document-error"></p><button id="retry-document" class="primary-button icon-label" data-icon="refresh">重新读取</button></div>
       <div id="find-bar" class="find-bar" role="search" hidden>
         <input id="find" type="search" placeholder="在 PDF 中查找" aria-label="在 PDF 中查找">
         <span id="find-count" class="muted" aria-live="polite"></span>
@@ -76,35 +83,77 @@
 
     <div id="right-divider" class="divider" role="separator" tabindex="0" aria-label="调整翻译栏宽度" aria-orientation="vertical" aria-controls="translation"></div>
     <aside id="translation" class="translation" aria-labelledby="translation-title">
-      <div class="pane-heading"><h2 id="translation-title">划词翻译</h2></div>
+      <div class="pane-heading translation-heading">
+        <h2 id="translation-title" class="icon-label" data-icon="translate"><span>划词翻译</span></h2>
+        <button id="page-mode" class="quiet-button icon-label" data-icon="scan" type="button" title="切换沉浸式翻译（实验）" aria-label="沉浸模式（实验）" aria-pressed="false">沉浸模式</button>
+      </div>
       <div class="translation-controls">
-        <label><span>服务</span><select id="provider" aria-label="翻译服务"></select></label>
+        <div class="provider-control">
+          <label><span>服务</span><select id="provider" aria-label="翻译服务"></select></label>
+          <button id="configure-provider" class="quiet-button icon-label" data-icon="gear" type="button" title="配置当前服务" hidden><span>配置</span></button>
+        </div>
         <label><span>方向</span><select id="direction" aria-label="翻译方向">
           <option value="automaticToChinese">自动识别 → 简中</option><option value="chineseToEnglish">简中 → 英语</option>
           <option value="englishToChinese">英语 → 简中</option><option value="automaticToEnglish">自动识别 → 英语</option>
         </select></label>
+        <div id="page-options" class="page-options" hidden>
+          <div class="provider-control">
+            <label><span>并发服务</span><select id="page-secondary" aria-label="并发服务"></select></label>
+            <button id="configure-secondary" class="quiet-button icon-label" data-icon="gear" type="button" hidden><span>配置</span></button>
+          </div>
+          <label class="page-prefetch"><input id="page-prefetch" type="checkbox">预翻译下一页</label>
+        </div>
       </div>
-      <div class="translation-body">
+      <div id="selection-translation" class="translation-body">
         <div id="consent" class="consent" hidden>
           <p id="consent-description"></p>
-          <button id="approve" class="primary-button">启用服务</button>
+          <button id="approve" class="primary-button icon-label" data-icon="lock">启用服务</button>
+          <button id="configure-consent" class="primary-button icon-label" data-icon="gear" hidden><span>配置服务</span></button>
         </div>
-        <p id="translation-empty" class="muted">在 PDF 中选中文字，译文会显示在这里。</p>
-        <section id="excerpt" hidden>
-          <h3 id="excerpt-title">原文</h3><p id="excerpt-text" class="excerpt" dir="auto"></p>
+        <div id="translation-empty" class="translation-empty muted">
+          <span class="status-symbol" data-icon="scan"></span>
+          <p>在 PDF 中选中文字，译文会显示在这里。</p>
+        </div>
+        <section id="excerpt" class="excerpt-section" aria-labelledby="excerpt-title" hidden>
+          <h3 class="icon-label" data-icon="file"><span id="excerpt-title">原文</span></h3><p id="excerpt-text" class="excerpt" dir="auto"></p>
         </section>
-        <section id="result" hidden>
-          <div class="result-heading"><h3>译文</h3><button id="copy" class="quiet-button" hidden>复制</button></div>
+        <section id="result" aria-labelledby="result-title" hidden>
+          <div class="result-heading"><h3 class="icon-label" data-icon="translate"><span id="result-title">译文</span></h3><button id="copy" class="quiet-button icon-label" data-icon="copy" hidden>复制</button></div>
           <p id="translation-result" class="translation-result" dir="auto" aria-live="polite"></p>
-          <button id="retry-translation" class="quiet-button" hidden>重试</button>
+          <button id="retry-translation" class="quiet-button icon-label" data-icon="refresh" hidden>重试</button>
         </section>
+      </div>
+      <div id="page-translation" class="page-translation" hidden>
+        <div class="page-translation-bar">
+          <h3 id="translated-page-title">译文页</h3>
+          <div class="page-view-switch" role="group" aria-label="译文排版">
+            <button type="button" id="page-view-layout" class="icon-label" data-icon="pages" aria-pressed="true">保留版式</button>
+            <button type="button" id="page-view-reflow" class="icon-label" data-icon="text" aria-pressed="false">文字重排</button>
+          </div>
+          <div class="page-translation-status">
+            <p id="translated-page-progress" class="muted" role="status"></p>
+            <p id="translated-page-prefetch" class="muted" hidden></p>
+          </div>
+        </div>
+        <div id="page-permissions" class="page-permissions" hidden></div>
+        <p id="page-layout-status" class="muted" role="status" hidden></p>
+        <div id="translated-page-scroll" class="translated-page-scroll" role="region" aria-label="当前页译文" tabindex="0">
+          <div id="page-layout" class="page-layout" hidden>
+            <canvas id="page-layout-canvas" aria-hidden="true"></canvas>
+            <div id="page-layout-text" class="page-layout-layer"></div>
+          </div>
+          <article id="translated-page" class="translated-page" aria-labelledby="translated-page-title"></article>
+        </div>
+        <div id="page-retry-bar" class="page-retry-bar" hidden>
+          <button id="page-retry" class="quiet-button icon-label" data-icon="refresh" type="button"><span>重试失败的段落</span></button>
+        </div>
       </div>
     </aside>
   </div>
 
   <dialog id="password-dialog">
     <form id="password-form">
-      <h2>解锁 PDF</h2>
+      <h2 class="icon-label" data-icon="lock">解锁 PDF</h2>
       <p id="password-message" class="muted"></p>
       <label>文档密码<input id="password" type="password" required autofocus></label>
       <div class="dialog-actions"><button id="password-cancel" type="button">取消</button><button class="primary-button" type="submit">解锁</button></div>
@@ -118,6 +167,17 @@
       <div class="dialog-actions">
         <button id="outline-delete" class="danger-button" type="button">删除章节</button>
         <button id="outline-cancel" type="button">取消</button><button class="primary-button" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="provider-dialog" aria-labelledby="provider-dialog-title">
+    <form id="provider-form">
+      <h2 id="provider-dialog-title"></h2>
+      <div id="provider-fields"></div>
+      <p id="provider-hint" class="muted" hidden></p>
+      <p id="provider-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="provider-cancel" type="button">取消</button><button id="provider-save" class="primary-button" type="submit">储存</button>
       </div>
     </form>
   </dialog>

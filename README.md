@@ -58,7 +58,7 @@ open 'dist/Morrow Reader.app'
 | 服务 | 配置方式 |
 | --- | --- |
 | Google 翻译 2 | 填写获授权使用的网页翻译 API 密钥。 |
-| 豆包、豆包 · 火山、豆包 · 微软 | 填写本人豆包网页的有效会话 Cookie。会话过期后更新配置。 |
+| 豆包、豆包 · 火山、豆包 · 微软 | 点击「登录豆包」，在应用内的豆包页面完成登录。三种入口共用会话，会话过期后重新登录。 |
 | DeepL、Azure AI Translator、Google Cloud、彩云小译、牛翻译 | 填写对应 API 密钥。Azure AI Translator 按资源填写区域。 |
 | 百度翻译、腾讯翻译、有道翻译、有道智云 AI | 填写应用 ID 和密钥。腾讯翻译可配置区域。 |
 | DeepLX、混元翻译、腾讯交互翻译 | 填写你的服务地址。可使用本机 HTTP 地址，远程地址用 HTTPS。腾讯交互翻译还需 Client Key。 |
@@ -70,9 +70,15 @@ open 'dist/Morrow Reader.app'
 
 ## Windows 11 x64 预览版
 
-Windows 客户端使用 Electron 和 PDF.js，支持打开或拖入多个本地 PDF、翻页、缩放、适合宽度、查找、目录、缩略图及加密 PDF。可拖动两侧分隔线、收起导航栏，也可为无内置目录的 PDF 生成并编辑目录。工具栏的时钟按钮打开最近文件。应用会恢复关闭前的各个标签、页内位置和缩放比例。
+Windows 客户端使用 Electron 和 PDF.js，支持打开或拖入多个本地 PDF、翻页、缩放、适合宽度、查找、目录、缩略图及加密 PDF。可拖动两侧分隔线、收起导航栏，也可为无内置目录的 PDF 生成并编辑目录。切换标签时保留划选位置和译文。应用会恢复关闭前的各个标签、页内位置和缩放比例。
 
-右栏可选择 Google 翻译、Bing 或哔哩哔哩翻译，支持简体中文、英语及自动识别源语言。首次启用某个服务后，划词才会发起 API 请求。扫描件可阅读，划词、查找和自动目录需要 PDF 文字层。
+首次启动会打开阅读示例并显示示例译文。也可用「文件 → 打开阅读示例」重新打开。用 **Ctrl+O** 打开文件，**Ctrl+F** 查找，**Ctrl+Tab / Ctrl+Shift+Tab** 切换标签，**Ctrl+W** 关闭标签。「文件 → 最近打开」以及工具栏的时钟按钮都能打开最近文件。扫描件可阅读，划词、查找和自动目录需要 PDF 文字层。
+
+右栏提供与 macOS 相同的 7 个内置入口和 29 个配置模板。通过服务选择框旁的「配置」填写当前服务所需的地址、模型或凭据。应用使用 Windows DPAPI 加密保存配置。首次启用服务或更换服务地址后，需要同意将选区发送给该服务。
+
+豆包、豆包 · 火山和豆包 · 微软共用应用内的豆包登录会话。选择任一入口后点击「登录豆包」，在豆包页面完成登录。会话过期后可重新登录。Windows 版使用独立的应用会话管理 Cookie。
+
+在右栏打开「沉浸式翻译（实验）」后，左侧保留原 PDF，右侧显示当前页译文，翻页时自动更新。「保留版式」沿用 PDF 的图片、图标和线条，并在原文区域内放入可定位且放得下的译文。「文字重排」可阅读完整译文。此模式与划词翻译互斥，默认关闭。所选服务须在本次应用运行中单独获得整页翻译授权。可选用第二个服务，让两家并行翻译不同段落。开启「预翻译下一页」后，当前页的段落全部派发时，空闲服务即可处理下一页。右栏会显示下一页的进度和就绪状态。译文缓存仅存于本次运行的内存。纯扫描页需要先有 OCR 文字层。
 
 使用 Node.js 22.13 以上的 22.x 版本，或 24 以上的版本，从仓库根目录运行：
 
@@ -83,17 +89,21 @@ npm --prefix windows start
 npm --prefix windows run package
 ```
 
-在 Windows 上运行 `start` 即可进行本地开发。`package` 生成 `dist/windows/Morrow Reader-win32-x64/`。将该目录整体带到 Windows 11 x64，运行其中的 `MorrowReader.exe`。当前为免安装预览版。交叉构建时可用环境变量 `MORROW_ELECTRON_ZIP_DIR` 指向本地已校验的 Electron 发布 ZIP 所在目录。
+在 Windows 上运行 `start` 即可进行本地开发。`package` 生成 `dist/windows/Morrow Reader-win32-x64/`。将该目录整体带到 Windows 11 x64，运行其中的 `MorrowReader.exe`。当前为免安装预览版。在「文件」菜单选择「添加到 PDF 打开方式」，可将当前程序添加到此 Windows 用户的 PDF 打开方式列表。移动程序目录后，重新执行该操作以更新路径。
+
+用 `MORROW_ELECTRON_ZIP_DIR` 指向本地已校验的 Electron 发布 ZIP 所在目录。可用 `MORROW_WINDOWS_OUTPUT_DIR` 指定打包输出目录。
+
+用 `npm --prefix windows run package:installer` 生成 Windows 安装程序。正式签名的安装版会在启动后和运行期间检查 GitHub 更新，下载后在退出时安装。「帮助」菜单提供「检查更新」和「立即重启并更新」。免安装版可以从「帮助 → 发布页面」手动下载新版。发布文件与签名配置见 [发布说明](docs/RELEASES.md)。
 
 ## 隐私
 
-PDF 文件在本机读取和渲染。启用翻译服务后，当前划选的文字会发送给所选服务。使用彩云小译自动识别少于 12 个字符的选区时，应用可在本机读取当前页开头最多 1,000 个字符来识别源语言，翻译请求提交的是选区文字和识别出的语言。搜索词、阅读位置和最近打开记录留在本机。翻译凭据保存在 macOS Keychain。
+PDF 文件在本机读取和渲染。启用翻译服务后，当前划选的文字会发送给所选服务。使用彩云小译自动识别少于 12 个字符的选区时，应用可在本机读取当前页开头最多 1,000 个字符来识别源语言，翻译请求提交的是选区文字和识别出的语言。搜索词、阅读位置和最近打开记录留在本机。手动配置的翻译凭据在 macOS 使用 Keychain 存储，Windows 版使用 DPAPI 加密保存。豆包登录会话保存在应用独立的网页数据存储中。
 
 ## 项目结构
 
 | 路径 | 内容 |
 | --- | --- |
-| `Sources/MorrowReader/` | macOS SwiftUI、AppKit 和 PDFKit 客户端及其他翻译服务 |
+| `Sources/MorrowReader/` | macOS SwiftUI、AppKit 和 PDFKit 客户端及翻译适配器 |
 | `Sources/MorrowReader/Resources/translation-core.js` | macOS 与 Windows 共享的 Google、Bing、哔哩哔哩协议实现 |
 | `windows/` | Electron 和 PDF.js 客户端、会话存储、测试和打包脚本 |
 | `Tests/MorrowReaderTests/` | 模型、工作区、查找、布局和翻译适配器等测试 |

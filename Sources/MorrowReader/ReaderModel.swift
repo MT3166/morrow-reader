@@ -67,6 +67,7 @@ struct OutlineEntry: Identifiable {
 @MainActor @Observable
 final class ReaderModel {
     @ObservationIgnored let controls = PDFControls()
+    let doubaoSession: DoubaoSession
     @ObservationIgnored private let pageThumbnails: NSCache<NSNumber, NSImage> = {
         let cache = NSCache<NSNumber, NSImage>()
         cache.countLimit = 64
@@ -88,6 +89,7 @@ final class ReaderModel {
     private(set) var approvedProviders: Set<TranslationProvider>
     private(set) var translationSettings: TranslationSettings
     private(set) var translationDirection: TranslationDirection
+    @ObservationIgnored private var doubaoTranslationRevision: Int?
     private(set) var isSample = false
     var page = 0
     var zoom = 1.0
@@ -100,15 +102,20 @@ final class ReaderModel {
     var pageCount: Int { document?.pageCount ?? 0 }
     var canCustomizeOutline: Bool { document != nil && (outline.isEmpty || !customOutline.isEmpty) }
     var isTranslationEnabled: Bool { approvedProviders.contains(translationProvider) && isTranslationConfigured }
-    var isTranslationConfigured: Bool { (try? TranslationAdapters.validate(translationSettings, for: translationProvider)) != nil }
+    var isTranslationConfigured: Bool {
+        if translationProvider.requiresSignIn { return doubaoSession.isSignedIn }
+        return (try? TranslationAdapters.validate(translationSettings, for: translationProvider)) != nil
+    }
     static let sampleSentence = "Reading is a way of paying attention."
 
     init(translationProvider: TranslationProvider = .bilibili, approvedProviders: Set<TranslationProvider> = [],
-         translationSettings: TranslationSettings = .init(), translationDirection: TranslationDirection = .automaticToChinese) {
+         translationSettings: TranslationSettings = .init(), translationDirection: TranslationDirection = .automaticToChinese,
+         doubaoSession: DoubaoSession = .shared) {
         self.translationProvider = translationProvider
         self.approvedProviders = approvedProviders
         self.translationSettings = translationSettings
         self.translationDirection = translationDirection
+        self.doubaoSession = doubaoSession
     }
 
     func openSample() {
@@ -282,6 +289,7 @@ final class ReaderModel {
         approvedProviders = reader.approvedProviders
         translationDirection = reader.translationDirection
         if changedPreferences || isTranslationEnabled != wasEnabled { retryTranslation() }
+        else { refreshDoubaoTranslation() }
     }
 
     func useTranslationDirection(_ direction: TranslationDirection) {
@@ -319,7 +327,14 @@ final class ReaderModel {
         retryTranslation()
     }
 
+    func refreshDoubaoTranslation() {
+        if translationProvider.requiresSignIn, doubaoTranslationRevision != doubaoSession.revision {
+            retryTranslation()
+        }
+    }
+
     func retryTranslation() {
+        if translationProvider.requiresSignIn { doubaoTranslationRevision = doubaoSession.revision }
         guard isTranslationEnabled, let selection else {
             request = nil
             translation = .idle

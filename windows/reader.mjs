@@ -1,5 +1,9 @@
-import { loadDocument, makeViewer } from './pdf.mjs';
+import { loadDocument, makeViewer, OPS } from './pdf.mjs';
 import { detectOutline, thumbnailList } from './navigation.mjs';
+import { clearRestoredSelection, findSelection, rememberSelection, showPageSelection, showSelection } from './selection.mjs';
+import { readPageText, splitPageText } from './page-text.mjs';
+import { PageTranslation } from './page-translation.mjs';
+import { LayoutPage, textPaintingFilter } from './page-layout.mjs';
 
 const api = window.reader;
 const $ = id => document.getElementById(id);
@@ -12,7 +16,19 @@ let displayed = null;
 let initialized = false;
 let ready = false;
 let providers = {};
-let approved = [];
+const providerStates = new Map();
+const pageProviderStates = new Map();
+const pageOptions = { enabled: false, prefetch: false, secondary: '', rightWidth: null };
+let pageView = 'layout';
+let layoutTextStatus;
+let pageTimer;
+let pageRequestId = 0;
+let renderedPage;
+const pageTranslation = new PageTranslation({
+  readPage: readPageText, splitText: splitPageText, translate: requestPageBlock, onUpdate: renderTranslatedPage,
+});
+const sampleSentence = 'Reading is a way of paying attention.';
+let editingProvider;
 let recent = [];
 let noticeTimer;
 let selectionTimer;
@@ -26,22 +42,48 @@ const navContent = $('navigation-content');
 const zoom = $('zoom');
 const pageField = $('page');
 const { events, links, viewer } = makeViewer(pdfContainer);
+const layoutPage = new LayoutPage({ frame: $('page-layout'), canvas: $('page-layout-canvas'), layer: $('page-layout-text'),
+  filter: textPaintingFilter(OPS), onStatus: updateLayoutStatus });
 
 const icons = {
   plus: 'M8 3v10M3 8h10', minus: 'M3 8h10', close: 'm4 4 8 8m0-8-8 8',
   sidebar: 'M2 3h12v10H2zM6 3v10', search: 'M11 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-1 3 3.5 3.5',
   up: 'm4 10 4-4 4 4', down: 'm4 6 4 4 4-4', history: 'M3 4.5a5.5 5.5 0 1 1-.5 6M2 2.5v3.3h3.5M8 4.8V8l2 1.3',
   edit: 'm3 10-.5 3.5 3.5-.5 7-7-3-3-7 7Zm5.6-5.6 3 3',
+  folder: 'M1.5 12.5V4h5l1.5 1.5h6v7zM2 12.5l2-5h10.5l-1.5 5',
+  file: 'M4 1.8h5l3 3v9.4H4zM9 1.8v3h3M6 8h4M6 10.5h4',
+  list: 'M5.5 4h8m-8 4h8m-8 4h8M2.5 4h.2m-.2 4h.2m-.2 4h.2',
+  pages: 'M2 2h5v5H2zm7 0h5v5H9zM2 9h5v5H2zm7 0h5v5H9z',
+  book: 'M8 4.5c-2-1.4-4-1.8-6-1v8.6c2-.8 4-.4 6 .9 2-1.3 4-1.7 6-.9V3.5c-2-.8-4-.4-6 1zm0 0V13',
+  scan: 'M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10m-4 0H2.5V10M5 8h6',
+  translate: 'M1.5 3.8h7M5 2v1.8m2 0c-.6 3.2-2.4 5.4-5 6.4m1-4.5c.9 2 2.3 3.4 4 4.2M8 14l3.1-7.5 3.2 7.5m-5.4-2.3h4.5',
+  gear: 'M6.8 2h2.4l.5 1.7 1.5.8 1.7-.4 1.2 2.1-1.2 1.3v1.7l1.2 1.3-1.2 2.1-1.7-.4-1.5.8-.5 1.7H6.8l-.5-1.7-1.5-.8-1.7.4-1.2-2.1 1.2-1.3V7.5L1.9 6.2l1.2-2.1 1.7.4 1.5-.8zM9.8 8.4a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 1 1 3.6 0',
+  arrow: 'M3 5h10m-3-3 3 3-3 3M13 11H3m3-3-3 3 3 3',
+  copy: 'M6 5h7.5v9H6zm-2 6H2.5V2h7.5v1.5',
+  refresh: 'M13 6a5.2 5.2 0 1 0 .1 4M13 2.5V6H9.5',
+  login: 'M9 2.5h4.5v11H9M2 8h8m-3-3 3 3-3 3',
+  profile: 'M8 8a2.7 2.7 0 1 0 0-5.4A2.7 2.7 0 0 0 8 8Zm-5 5.5v-1c0-1.7 2-3 5-3s5 1.3 5 3v1',
+  lock: 'M3.5 7h9v6.5h-9zm2-1V4.5a2.5 2.5 0 0 1 5 0V6M8 9.7v1.2',
+  alert: 'M8 2 1.8 13.5h12.4zM8 6.2v3m0 1.8v.1',
+  text: 'M3 3.5h10M3 6.5h8M3 9.5h10M3 12.5h6',
 };
 
-function icon(button, name) {
+function icon(element, name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const path = document.createElementNS(svg.namespaceURI, 'path');
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('reader-icon');
   path.setAttribute('d', icons[name]);
   svg.append(path);
-  button.append(svg);
+  element.prepend(svg);
+}
+
+function setActionLabel(button, label, name) {
+  const text = button.querySelector('span');
+  if (text && text.textContent !== label) text.textContent = label;
+  const path = button.querySelector('svg path');
+  if (path && name && path.getAttribute('d') !== icons[name]) path.setAttribute('d', icons[name]);
 }
 
 function iconButton(name, label, handler) {
@@ -54,7 +96,7 @@ function iconButton(name, label, handler) {
   return button;
 }
 
-for (const button of document.querySelectorAll('[data-icon]')) icon(button, button.dataset.icon);
+for (const element of document.querySelectorAll('[data-icon]')) icon(element, element.dataset.icon);
 
 function notify(message) {
   const box = $('notice');
@@ -68,7 +110,16 @@ function saveSession() {
   if (initialized) api.session(tabs.map(tab => tab.id), active?.id ?? null);
 }
 
+function updateMenuState() {
+  api.menuState({ tabCount: tabs.length, canUseDocument: ready, dialogOpen: Boolean(document.querySelector('dialog[open]')) });
+}
+
+const dialogs = document.querySelectorAll('dialog');
+const dialogObserver = new MutationObserver(updateMenuState);
+for (const dialog of dialogs) dialogObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+
 function renderTabs() {
+  updateMenuState();
   const element = $('tabs');
   const focused = element.contains(document.activeElement);
   const previous = element.scrollLeft;
@@ -80,8 +131,11 @@ function renderTabs() {
     const button = document.createElement('button');
     button.className = 'tab-name';
     button.id = `tab-${tab.id}`;
-    button.title = tab.name;
-    button.textContent = tab.name;
+    button.title = `${tab.name} (${tab.directory})`;
+    const label = document.createElement('span');
+    label.textContent = tab.name;
+    icon(button, 'file');
+    button.append(label);
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', 'reading');
     button.setAttribute('aria-selected', String(tab === active));
@@ -107,19 +161,25 @@ function addFiles(files, explicit = false) {
   let last;
   for (const file of files) {
     if (!byId.has(file.id)) {
-      const tab = { ...file, text: '', result: null, page: 1, outline: null, chapters: [], request: 0 };
+      const tab = { ...file, text: '', result: null, page: 1, outline: null, chapters: [], request: 0, selection: null };
+      if (tab.sample && prefs.direction.endsWith('Chinese')) {
+        tab.text = sampleSentence;
+        tab.selectionPage = 1;
+        tab.sampleTranslation = true;
+        tab.restoreSelection = true;
+      }
       tabs.push(tab);
       byId.set(tab.id, tab);
     }
     last = byId.get(file.id);
-    if (explicit) last.recordInHistory = true;
+    if (explicit && !last.sample) last.recordInHistory = true;
   }
   return last;
 }
 
 function receive({ files, failed }) {
   const last = addFiles(files, true);
-  if (last?.pdf) touchRecent(last);
+  if (last?.pdf && !last.sample) touchRecent(last);
   if (last) activate(last);
   if (failed && !last) notify('无法打开选中的 PDF。文件可能已移动或无读取权限。');
   else if (failed) notify('部分文件无法打开。');
@@ -132,8 +192,12 @@ function touchRecent(tab) {
 function activate(tab) {
   if (tab === active) return;
   captureView();
+  if (selectionTimer) captureSelection();
   clearTimeout(selectionTimer);
+  selectionTimer = null;
   getSelection()?.removeAllRanges();
+  clearRestoredSelection();
+  if (pageOptions.enabled) stopPageTranslation();
   if (passwordRequest) {
     passwordRequest = null;
     $('password-dialog').close();
@@ -154,7 +218,8 @@ function activate(tab) {
   if (tab.pdf) mount(tab);
   else if (tab.password) showPassword(tab);
   else if (!tab.error && !tab.opening) void startDocument(tab);
-  if (tab.text && tab.result?.key !== translationKey()) void translate(tab);
+  tab.restoreSelection = Boolean(tab.selection || tab.sampleTranslation);
+  if (!pageOptions.enabled && tab.text && !tab.sampleTranslation && tab.result?.key !== translationKey()) void translate(tab);
 }
 
 function closeTab(tab) {
@@ -176,12 +241,15 @@ function failDocument(tab, error) {
   tab.pdf = null;
   if (tab === active) {
     ready = false;
+    if (pageOptions.enabled) stopPageTranslation();
+    clearRestoredSelection();
     viewer.setDocument(null);
     links.setDocument(null);
     displayed = null;
     if ($('password-dialog').open) $('password-dialog').close();
     updateDocument();
     renderNavigation();
+    renderTranslation();
   }
   const task = tab.task;
   tab.task = null;
@@ -279,6 +347,7 @@ $('retry-document').addEventListener('click', async () => {
 });
 
 function updateDocument() {
+  updateMenuState();
   $('document-status').hidden = Boolean(active);
   $('loading-status').hidden = !active || ready || Boolean(active.error);
   $('error-status').hidden = !active?.error;
@@ -341,6 +410,7 @@ events.on('pagesinit', async () => {
   updateDocument();
   viewer.update();
   renderNavigation();
+  if (pageOptions.enabled) queuePageTranslation();
   if (!tab.outline && !tab.outlineLoading) void loadOutline(tab);
 });
 events.on('updateviewarea', ({ location }) => captureView(location));
@@ -349,8 +419,20 @@ events.on('pagechanging', ({ pageNumber }) => {
   displayed.page = pageNumber;
   updateReaderControls();
   updateNavigationCurrent();
+  if (ready && pageOptions.enabled) queuePageTranslation();
 });
 events.on('scalechanging', () => { if (ready) updateReaderControls(); });
+events.on('textlayerrendered', ({ pageNumber }) => {
+  if (pageOptions.enabled) return;
+  const tab = displayed;
+  if (!tab?.restoreSelection) return;
+  if (!tab.selection && tab.sampleTranslation && pageNumber === 1) tab.selection = findSelection(pdfContainer, 1, sampleSentence);
+  if (!tab.selection) return;
+  const { start, end } = tab.selection;
+  if (pageNumber < start.page || pageNumber > end.page) return;
+  if (start.page !== end.page) showPageSelection(pdfContainer, tab.selection);
+  else if (showSelection(pdfContainer, tab.selection)) tab.restoreSelection = false;
+});
 
 function goToPage(raw) {
   if (!ready) return;
@@ -414,12 +496,25 @@ async function loadOutline(tab) {
   tab.outlineLoading = true;
   try {
     const outline = await pdf.getOutline();
+    if (outline?.length) await resolveOutlinePages(pdf, outline);
     const chapters = outline?.length ? [] : await api.outline(tab.id);
     if (tab.pdf === pdf) { tab.outline = outline ?? []; tab.chapters = chapters; }
   } catch { if (tab.pdf === pdf) tab.outline = []; }
   finally {
     tab.outlineLoading = false;
     if (tab === active) renderNavigation();
+  }
+}
+
+async function resolveOutlinePages(pdf, items, depth = 0) {
+  for (const item of items) {
+    try {
+      const dest = typeof item.dest === 'string' ? await pdf.getDestination(item.dest) : item.dest;
+      const target = dest?.[0];
+      if (Number.isInteger(target)) item.page = target + 1;
+      else if (target) item.page = (pdf.cachedPageNumber(target) ?? (await pdf.getPageIndex(target)) + 1);
+    } catch { /* keep the title when a destination cannot be resolved */ }
+    if (depth < 32 && item.items?.length) await resolveOutlinePages(pdf, item.items, depth + 1);
   }
 }
 
@@ -437,31 +532,69 @@ function outlineList(tab, items, isCustom, depth = 0) {
     link.append(text);
     row.append(link);
     entry.append(row);
-    if (isCustom) {
+    if (item.page) {
       const number = document.createElement('span');
       number.className = 'outline-page';
       number.textContent = item.page;
       link.append(number);
       link.dataset.page = item.page;
-      link.addEventListener('click', () => goToPage(item.page));
+    }
+    if (isCustom) {
+      link.addEventListener('click', () => { tab.selectedOutline = item; goToPage(item.page); updateNavigationCurrent(); });
       const edit = iconButton('edit', `编辑 ${item.title}`, () => editChapter(tab, index));
       edit.classList.add('outline-edit');
       row.append(edit);
     } else {
-      link.disabled = !item.dest;
-      if (item.dest) link.addEventListener('click', () => {
+      const children = depth < 32 && item.items?.length ? outlineList(tab, item.items, false, depth + 1) : null;
+      let toggle;
+      if (children) {
+        tab.expandedOutline ??= new Set();
+        children.hidden = !tab.expandedOutline.has(item);
+        const expand = () => {
+          children.hidden = !children.hidden;
+          toggle.setAttribute('aria-expanded', String(!children.hidden));
+          toggle.setAttribute('aria-label', `${children.hidden ? '展开' : '收起'} ${item.title} 子目录`);
+          toggle.querySelector('svg').style.rotate = children.hidden ? '-90deg' : '0deg';
+          if (children.hidden) tab.expandedOutline.delete(item);
+          else tab.expandedOutline.add(item);
+          updateNavigationCurrent();
+        };
+        toggle = iconButton('down', `${children.hidden ? '展开' : '收起'} ${item.title} 子目录`, expand);
+        toggle.classList.add('outline-toggle');
+        toggle.setAttribute('aria-expanded', String(!children.hidden));
+        if (children.hidden) toggle.querySelector('svg').style.rotate = '-90deg';
+        row.prepend(toggle);
+        entry.append(children);
+      }
+      link.disabled = !item.dest && !toggle;
+      link.addEventListener('click', () => {
+        if (!item.dest) { toggle?.click(); return; }
+        tab.selectedOutline = item;
         void links.goToDestination(item.dest).catch(() => notify('无法跳转到这个章节。'));
+        updateNavigationCurrent();
       });
-      if (depth < 32 && item.items?.length) entry.append(outlineList(tab, item.items, false, depth + 1));
     }
+    if (item.page) link.outlineItem = item;
     list.append(entry);
   });
   return list;
 }
 
 function updateNavigationCurrent() {
+  const page = active?.page;
+  let current;
+  if (prefs.navigation === 'outline') {
+    const visible = currentNavigation.filter(element => !element.closest('[hidden]'));
+    const selected = active?.selectedOutline;
+    current = visible.find(element => element.outlineItem === selected && selected?.page === page) ??
+      visible.find(element => Number(element.dataset.page) === page) ??
+      visible.filter(element => Number(element.dataset.page) < page)
+        .reduce((best, element) => !best || Number(element.dataset.page) >= Number(best.dataset.page) ? element : best, null);
+  } else {
+    current = currentNavigation.find(element => Number(element.dataset.page) === page);
+  }
   for (const element of currentNavigation) {
-    if (Number(element.dataset.page) === active?.page) element.setAttribute('aria-current', 'page');
+    if (element === current) element.setAttribute('aria-current', 'page');
     else element.removeAttribute('aria-current');
   }
 }
@@ -479,7 +612,8 @@ function renderNavigation() {
   $('outline-tools').hidden = !custom;
   $('generate-outline').disabled = Boolean(tab?.outlineAbort);
   $('add-outline').disabled = Boolean(tab?.outlineAbort);
-  $('generate-outline').textContent = tab?.outlineAbort ? '识别中…' : tab?.chapters.length ? '重新生成' : '生成目录';
+  setActionLabel($('generate-outline'), tab?.outlineAbort ? '识别中…' : tab?.chapters.length ? '重新生成' : '生成目录',
+    tab?.outlineAbort || tab?.chapters.length ? 'refresh' : 'list');
   if (!prefs.sidebar) return;
   let message;
   if (!ready) message = '打开 PDF 后即可导航。';
@@ -489,7 +623,10 @@ function renderNavigation() {
     currentNavigation = thumbnails.buttons;
     currentNavigation[tab.page - 1]?.scrollIntoView({ block: 'nearest' });
   } else if (!tab.outline) message = '正在读取目录…';
-  else if (tab.outline.length) navContent.append(outlineList(tab, tab.outline, false));
+  else if (tab.outline.length) {
+    navContent.append(outlineList(tab, tab.outline, false));
+    currentNavigation = [...navContent.querySelectorAll('[data-page]')];
+  }
   else if (tab.chapters.length) {
     navContent.append(outlineList(tab, tab.chapters, true));
     currentNavigation = [...navContent.querySelectorAll('[data-page]')];
@@ -574,8 +711,11 @@ $('generate-outline').addEventListener('click', async () => {
 function layout() {
   const width = $('workspace').clientWidth;
   const slots = prefs.sidebar ? 14 : 7;
-  const left = prefs.sidebar ? Math.min(prefs.leftWidth, width - slots - 300 - 240) : 0;
-  const right = Math.min(prefs.rightWidth, width - slots - 300 - left);
+  const paneSpace = width - slots - 300;
+  const left = prefs.sidebar ? Math.min(prefs.leftWidth, paneSpace - 240) : 0;
+  const rightMax = paneSpace - left;
+  const preferredRight = pageOptions.enabled ? pageOptions.rightWidth ?? Math.max(prefs.rightWidth, Math.min(520, width * 0.4)) : prefs.rightWidth;
+  const right = Math.min(preferredRight, rightMax);
   $('workspace').style.setProperty('--left-width', `${left}px`);
   $('workspace').style.setProperty('--right-width', `${right}px`);
   $('workspace').classList.toggle('navigation-hidden', !prefs.sidebar);
@@ -583,7 +723,9 @@ function layout() {
   $('left-divider').hidden = !prefs.sidebar;
   $('toggle-navigation').setAttribute('aria-pressed', String(prefs.sidebar));
   $('toggle-navigation').title = prefs.sidebar ? '隐藏导航栏' : '显示导航栏';
-  for (const [id, minimum, maximum, value] of [['left-divider', 155, 380, left], ['right-divider', 240, 530, right]]) {
+  for (const [id, minimum, maximum, value] of [
+    ['left-divider', 155, Math.min(380, paneSpace - right), left], ['right-divider', 240, rightMax, right],
+  ]) {
     $(id).setAttribute('aria-valuemin', minimum);
     $(id).setAttribute('aria-valuemax', maximum);
     $(id).setAttribute('aria-valuenow', Math.round(value));
@@ -594,14 +736,13 @@ function resizeDivider(id, isLeft) {
   const element = $(id);
   const key = isLeft ? 'leftWidth' : 'rightWidth';
   const direction = isLeft ? 1 : -1;
-  const min = isLeft ? 155 : 240;
-  const maximum = isLeft ? 380 : 530;
   const current = () => Number(element.getAttribute('aria-valuenow'));
   function move(value) {
-    const other = isLeft ? Number($('right-divider').getAttribute('aria-valuenow')) :
-      prefs.sidebar ? Number($('left-divider').getAttribute('aria-valuenow')) : 0;
-    const max = Math.min(maximum, $('workspace').clientWidth - 300 - (prefs.sidebar ? 14 : 7) - other);
-    prefs[key] = Math.round(Math.min(Math.max(min, max), Math.max(min, value)));
+    const min = Number(element.getAttribute('aria-valuemin'));
+    const max = Number(element.getAttribute('aria-valuemax'));
+    const width = Math.round(Math.min(Math.max(min, max), Math.max(min, value)));
+    if (!isLeft && pageOptions.enabled) pageOptions.rightWidth = width;
+    else prefs[key] = width;
     layout();
   }
   let drag;
@@ -659,16 +800,26 @@ function renderRecent() {
     empty.textContent = '没有最近打开的文件。';
     list.append(empty);
   }
+  const names = recent.map(file => file.name.toLowerCase());
   for (const file of recent) {
     const button = document.createElement('button');
-    button.title = file.name;
-    button.textContent = file.name;
-    button.addEventListener('click', async () => {
-      setRecent(false);
-      const opened = await api.recent(file.id);
-      if (opened) receive({ files: [opened], failed: 0 });
-      else notify('找不到此文件。请从新位置重新打开。');
-    });
+    button.title = `${file.name} (${file.directory})`;
+    icon(button, 'file');
+    const details = document.createElement('span');
+    details.className = 'recent-file';
+    const label = document.createElement('span');
+    label.className = 'recent-name';
+    label.textContent = file.name;
+    details.append(label);
+    button.append(details);
+    const name = file.name.toLowerCase();
+    if (names.indexOf(name) !== names.lastIndexOf(name)) {
+      const directory = document.createElement('span');
+      directory.className = 'recent-directory';
+      directory.textContent = file.directory;
+      details.append(directory);
+    }
+    button.addEventListener('click', () => reopenRecent(file.id));
     list.append(button);
   }
 }
@@ -678,8 +829,19 @@ function setRecent(open) {
   if (open) ($('recent-list').querySelector('button') ?? $('recent-toggle')).focus();
   else if ($('recent-menu').contains(document.activeElement)) $('recent-toggle').focus();
 }
+async function reopenRecent(id) {
+  setRecent(false);
+  const opened = await api.recent(id);
+  if (opened) receive({ files: [opened], failed: 0 });
+  else notify('找不到此文件。请从新位置重新打开。');
+}
+async function clearRecent() {
+  await api.clearRecent();
+  recent = [];
+  renderRecent();
+}
 $('recent-toggle').addEventListener('click', () => setRecent($('recent-menu').hidden));
-$('recent-clear').addEventListener('click', async () => { await api.clearRecent(); recent = []; renderRecent(); });
+$('recent-clear').addEventListener('click', clearRecent);
 document.addEventListener('pointerdown', event => {
   if (!$('recent-menu').hidden && !$('recent-menu').contains(event.target) && !$('recent-toggle').contains(event.target)) setRecent(false);
 });
@@ -687,103 +849,554 @@ document.addEventListener('pointerdown', event => {
 const translationErrors = {
   tooLong: '选区太长，请少选一些文字。', blocked: '服务拒绝了请求，可以重试或切换服务。',
   rateLimit: '服务已达请求上限，请稍后重试。', invalidResponse: '服务没有返回可用的译文。',
-  authentication: '服务未通过认证。请切换服务。', timeout: '翻译请求超时，请重试。',
+  authentication: '服务未通过认证。请检查密钥或更新登录会话。', timeout: '翻译请求超时，请重试。',
   unavailable: '服务暂时不可用，可以重试或切换服务。', unsupportedLanguage: '服务不支持当前翻译方向。',
+  missingConfiguration: '请先完成服务配置。', invalidEndpoint: '请输入 HTTPS 服务地址或本机 HTTP 地址。',
+  invalidCredentials: '请检查密钥、模型名称和区域的格式。', secureStorage: '无法访问 Windows 加密存储。',
+  signInRequired: '请登录豆包。会话过期时需重新登录。',
 };
 const translationKey = () => `${prefs.provider}/${prefs.direction}`;
+const errorMessage = code => translationErrors[code] ?? translationErrors.unavailable;
+
+async function requestPageBlock(provider, direction, text, signal) {
+  if (signal.aborted || !pageOptions.enabled) return { error: 'canceled' };
+  const id = ++pageRequestId;
+  const cancel = () => api.cancelPageBlock(id);
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const result = await api.translatePageBlock(id, provider, direction, text);
+    if (!signal.aborted && result?.error === 'signInRequired') showDoubaoSignInRequired();
+    return result;
+  }
+  finally { signal.removeEventListener('abort', cancel); }
+}
+
+function selectedPageProviders() {
+  return [...new Set([prefs.provider, pageOptions.secondary])].filter(id => Object.hasOwn(providers, id));
+}
+
+async function readPageProviderStatus(id) {
+  const pending = api.pageProviderStatus(id);
+  pageProviderStates.set(id, { pending });
+  renderPagePermissions();
+  let status;
+  try { status = await pending; } catch { status = { error: 'unavailable' }; }
+  if (pageProviderStates.get(id)?.pending === pending) pageProviderStates.set(id, status);
+}
+
+function renderPagePermissions() {
+  const permissions = $('page-permissions');
+  permissions.replaceChildren();
+  if (!pageOptions.enabled) return;
+  for (const id of selectedPageProviders()) {
+    const status = pageProviderStates.get(id);
+    if (status?.approved) continue;
+    const card = document.createElement('section');
+    card.className = 'consent';
+    const description = document.createElement('p');
+    const provider = providers[id];
+    description.textContent = status?.host
+      ? `允许 ${provider.name} 接收当前页文字。开启预翻译后，也会发送下一页的文字。`
+      : status?.pending || !status ? `正在检查 ${provider.name}…`
+        : `${provider.name}。${errorMessage(status.error)}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'primary-button icon-label';
+    if (status?.host) {
+      button.textContent = `允许发送到 ${status.host}`;
+      icon(button, 'lock');
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { pageProviderStates.set(id, await api.approvePage(id, status.endpoint)); }
+        catch { pageProviderStates.set(id, { error: 'unavailable' }); }
+        renderPagePermissions();
+        queuePageTranslation();
+      });
+      card.append(description, button);
+    } else if (status?.error && (provider.isConfigurable || provider.signIn)) {
+      button.textContent = provider.signIn ? '登录豆包' : `配置 ${provider.name}`;
+      icon(button, provider.signIn ? 'login' : 'gear');
+      button.addEventListener('click', () => configureProvider(id));
+      card.append(description, button);
+    } else card.append(description);
+    permissions.append(card);
+  }
+  permissions.hidden = !permissions.childElementCount;
+}
+
+function pageMessage(message, page = ready ? viewer.currentPageNumber : null) {
+  $('translated-page-title').textContent = page ? `第 ${page} 页译文` : '译文页';
+  $('translated-page-progress').textContent = '';
+  renderPagePrefetch(null);
+  $('translated-page').textContent = message;
+  $('translated-page-scroll').scrollTop = 0;
+  $('page-retry-bar').hidden = true;
+  renderedPage = null;
+  layoutTextStatus = null;
+  syncLayoutPage([]);
+}
+
+function updateLayoutStatus(status) {
+  if (status === 'ready' && layoutTextStatus) status = layoutTextStatus;
+  const note = $('page-layout-status');
+  const message = {
+    loading: '正在绘制原版式…',
+    empty: '本页没有可提取的文字。扫描页需要先进行 OCR。',
+    unreadable: '无法提取本页文字。可以重新读取本页。',
+    partial: '部分译文放不进原位置，或无法定位。可在「文字重排」中阅读。',
+    error: '无法绘制原版式。已显示文字重排。',
+  }[status] ?? '';
+  if (note.textContent !== message) note.textContent = message;
+  note.hidden = !message;
+  $('translated-page').hidden = ['ready', 'partial', 'empty', 'unreadable'].includes(status);
+}
+
+function syncLayoutPage(blocks) {
+  const pdf = ready && pageOptions.enabled && pageView === 'layout' ? active?.pdf : null;
+  if (!pdf) {
+    if (layoutPage.page) layoutPage.clear();
+    updateLayoutStatus('reflow');
+    return;
+  }
+  const page = viewer.currentPageNumber;
+  if (layoutPage.page?.pdf !== pdf || layoutPage.page.pageNumber !== page) void layoutPage.open(pdf, page);
+  if (blocks) layoutPage.update(blocks);
+}
+
+for (const view of ['layout', 'reflow']) $('page-view-' + view).addEventListener('click', () => {
+  if (pageView === view) return;
+  pageView = view;
+  for (const option of ['layout', 'reflow']) $('page-view-' + option).setAttribute('aria-pressed', String(option === view));
+  $('translated-page-scroll').scrollTop = 0;
+  syncLayoutPage();
+  queuePageTranslation();
+});
+
+function renderPagePrefetch(prefetch) {
+  const indicator = $('translated-page-prefetch');
+  const status = prefetch && {
+    loading: '准备中', translating: `预翻译中 ${prefetch.done} / ${prefetch.total}`,
+    ready: '已就绪', empty: '无文字', error: '预翻译未完成',
+  }[prefetch.phase];
+  const text = status ? `第 ${prefetch.page} 页${status}` : '';
+  if (indicator.textContent !== text) indicator.textContent = text;
+  indicator.hidden = !text;
+}
+
+function renderTranslatedPage({ page, phase, blocks, done, total, prefetch }) {
+  if (!pageOptions.enabled || !ready || page !== viewer.currentPageNumber) return;
+  const article = $('translated-page');
+  if (renderedPage !== page) {
+    article.replaceChildren();
+    $('translated-page-scroll').scrollTop = 0;
+  }
+  renderedPage = page;
+  $('translated-page-title').textContent = `第 ${page} 页译文`;
+  const progress = $('translated-page-progress');
+  const progressText = phase === 'translating' || (phase === 'error' && done < total) ? `翻译中 ${done} / ${total}` : '';
+  if (progress.textContent !== progressText) progress.textContent = progressText;
+  renderPagePrefetch(prefetch);
+  $('page-retry-bar').hidden = phase !== 'error';
+  setActionLabel($('page-retry'), blocks.length ? '重试失败的段落' : '重新读取本页');
+  layoutTextStatus = !blocks.length && (phase === 'empty' || phase === 'error')
+    ? (phase === 'empty' ? 'empty' : 'unreadable') : null;
+  syncLayoutPage(blocks);
+  if (layoutPage.canvases && !blocks.length) updateLayoutStatus('ready');
+  if (!blocks.length) {
+    const message = phase === 'empty' ? '本页没有可提取的文字。扫描页需要先进行 OCR。'
+      : phase === 'error' ? '无法读取本页文字。' : '正在读取本页文字…';
+    if (article.textContent !== message) article.textContent = message;
+    return;
+  }
+  if (article.firstChild?.nodeType === Node.TEXT_NODE) article.replaceChildren();
+  for (const [index, block] of blocks.entries()) {
+    const tag = block.kind === 'heading' ? 'h4' : 'p';
+    const previous = article.children[index];
+    let element = previous;
+    if (element?.localName !== tag) {
+      element = document.createElement(tag);
+      element.dir = 'auto';
+      if (previous) previous.replaceWith(element);
+      else article.append(element);
+    }
+    const text = block.translation ?? (block.error ? `${errorMessage(block.error)}\n${block.text}` : block.text);
+    element.classList.toggle('muted', block.translation === undefined);
+    if (element.textContent !== text) element.textContent = text;
+  }
+  while (article.children.length > blocks.length) article.lastElementChild.remove();
+}
+
+function stopPageTranslation() {
+  clearTimeout(pageTimer);
+  pageTranslation.stop();
+}
+
+function queuePageTranslation() {
+  clearTimeout(pageTimer);
+  if (!pageOptions.enabled) return;
+  if (!ready || !active?.pdf) { pageMessage('打开 PDF 后即可翻译当前页。'); return; }
+  const ids = selectedPageProviders();
+  if (!ids.length || ids.some(id => !pageProviderStates.get(id)?.approved)) {
+    stopPageTranslation();
+    pageMessage('配置并授权所选服务后，即可显示本页译文。');
+    return;
+  }
+  const page = viewer.currentPageNumber;
+  const options = { document: active.pdf, page,
+    providers: ids.map(id => ({ id, maximumLength: Math.min(providers[id].maximumLength,
+      ({ niuTrans: 1666, baidu: 2000 })[id] ?? Infinity) })),
+    direction: prefs.direction, prefetch: pageOptions.prefetch };
+  pageTranslation.pauseForFocus(options);
+  if (page !== renderedPage) pageMessage('正在准备本页译文…', page);
+  pageTimer = setTimeout(() => pageTranslation.focus(options), 140);
+}
+
+function renderPageProviders() {
+  const select = $('page-secondary');
+  select.replaceChildren(new Option('不使用', ''));
+  for (const [id, provider] of Object.entries(providers)) {
+    if (id !== prefs.provider) select.append(new Option(provider.name, id));
+  }
+  if (pageOptions.secondary === prefs.provider) pageOptions.secondary = '';
+  select.value = pageOptions.secondary;
+  updateProviderButton('configure-secondary', pageOptions.secondary);
+}
+
+function updateProviderButton(buttonId, id) {
+  const provider = providers[id];
+  const button = $(buttonId);
+  button.hidden = !provider?.isConfigurable && !provider?.signIn;
+  const signedIn = (pageOptions.enabled ? pageProviderStates : providerStates).get(id)?.host;
+  setActionLabel(button, provider?.signIn ? (signedIn ? '豆包账户' : '登录豆包') : '配置',
+    provider?.signIn ? (signedIn ? 'profile' : 'login') : 'gear');
+  button.title = provider?.signIn ? (signedIn ? '打开豆包账户页面' : '在应用内登录豆包') : '配置当前服务';
+}
+
+function showDoubaoSignInRequired() {
+  for (const [id, provider] of Object.entries(providers)) {
+    if (provider.signIn) {
+      providerStates.set(id, { error: 'signInRequired' });
+      pageProviderStates.set(id, { error: 'signInRequired' });
+    }
+  }
+  renderTranslation();
+  renderPagePermissions();
+  updateProviderButton('configure-secondary', pageOptions.secondary);
+}
+
+async function refreshPageOptions() {
+  renderPageProviders();
+  const pending = selectedPageProviders().map(id => readPageProviderStatus(id));
+  queuePageTranslation();
+  await Promise.all(pending);
+  renderTranslation();
+  updateProviderButton('configure-secondary', pageOptions.secondary);
+  renderPagePermissions();
+  queuePageTranslation();
+}
+
+$('page-mode').addEventListener('click', () => {
+  pageOptions.enabled = !pageOptions.enabled;
+  api.pageMode(pageOptions.enabled);
+  layout();
+  stopPageTranslation();
+  clearTimeout(selectionTimer);
+  selectionTimer = null;
+  getSelection()?.removeAllRanges();
+  clearRestoredSelection();
+  if (pageOptions.enabled) {
+    for (const tab of tabs) {
+      tab.request++;
+      if (tab.result?.pending) tab.result = null;
+    }
+    void refreshPageOptions();
+  } else {
+    if (active?.selection && ready) {
+      if (active.selection.start.page !== active.selection.end.page) {
+        active.restoreSelection = true;
+        showPageSelection(pdfContainer, active.selection);
+      } else active.restoreSelection = !showSelection(pdfContainer, active.selection);
+    }
+    const provider = prefs.provider;
+    void readProviderStatus(provider).then(() => {
+      if (pageOptions.enabled || prefs.provider !== provider) return;
+      if (active?.text && !active.sampleTranslation && active.result?.key !== translationKey()) void translate(active);
+      else renderTranslation();
+    });
+  }
+  renderTranslation();
+});
+$('page-secondary').addEventListener('change', () => {
+  pageOptions.secondary = $('page-secondary').value;
+  stopPageTranslation();
+  void refreshPageOptions();
+});
+$('configure-secondary').addEventListener('click', () => configureProvider(pageOptions.secondary));
+$('page-prefetch').addEventListener('change', () => {
+  pageOptions.prefetch = $('page-prefetch').checked;
+  if (!pageOptions.prefetch) renderPagePrefetch(null);
+  queuePageTranslation();
+});
+$('page-retry').addEventListener('click', () => pageTranslation.retry());
+
+async function readProviderStatus(provider) {
+  const pending = api.providerStatus(provider);
+  providerStates.set(provider, { pending });
+  renderTranslation();
+  let status;
+  try { status = await pending; } catch { status = { error: 'unavailable' }; }
+  if (providerStates.get(provider)?.pending === pending) providerStates.set(provider, status);
+  return providerStates.get(provider);
+}
 
 function renderTranslation() {
+  $('page-mode').setAttribute('aria-pressed', String(pageOptions.enabled));
+  setActionLabel($('translation-title'), pageOptions.enabled ? '沉浸式翻译' : '划词翻译');
+  $('selection-translation').hidden = pageOptions.enabled;
+  $('page-translation').hidden = !pageOptions.enabled;
+  $('page-options').hidden = !pageOptions.enabled;
+  updateProviderButton('configure-provider', prefs.provider);
+  if (pageOptions.enabled) {
+    if (!ready) pageMessage('打开 PDF 后即可翻译当前页。');
+    return;
+  }
+  if (layoutPage.page) layoutPage.clear();
   const tab = active;
   const text = tab?.text;
-  const allowed = approved.includes(prefs.provider);
   const provider = providers[prefs.provider];
-  $('consent').hidden = !provider || allowed || !text;
-  if (provider && !allowed && text) $('consent-description').textContent =
-    `启用 ${provider.name}后，划选的文字会发送到 ${new URL(provider.endpoint).hostname}。`;
+  const status = providerStates.get(prefs.provider);
+  $('consent').hidden = !provider || !status || Boolean(status.pending || status.approved || tab?.sampleTranslation);
+  $('approve').hidden = !status?.host;
+  $('configure-consent').hidden = !status?.error || (!provider?.isConfigurable && !provider?.signIn);
+  setActionLabel($('configure-consent'), provider?.signIn ? '登录豆包' : '配置服务', provider?.signIn ? 'login' : 'gear');
+  $('consent-description').textContent = status?.host ? `启用 ${provider.name} 后，划选的文字会发送到 ${status.host}。`
+    : status?.error === 'secureStorage' || status?.error === 'signInRequired'
+      ? errorMessage(status.error) : `配置 ${provider?.name ?? '翻译服务'}后可开始翻译。`;
   $('translation-empty').hidden = Boolean(text);
   $('excerpt').hidden = !text;
   $('excerpt-title').textContent = text ? `原文 · 第 ${tab.selectionPage} 页` : '原文';
   $('excerpt-text').textContent = text ?? '';
-  const result = tab?.result?.key === translationKey() ? tab.result : null;
-  $('result').hidden = !text || !allowed || !result;
+  const result = tab?.sampleTranslation ? { value: '阅读是一种留心体察的方式。' }
+    : tab?.result?.key === translationKey() ? tab.result : null;
+  $('result').hidden = !text || (!status?.approved && !tab?.sampleTranslation) || !result;
+  $('result-title').textContent = tab?.sampleTranslation ? '简体中文 · 示例译文'
+    : prefs.direction.endsWith('Chinese') ? '简体中文' : '英语';
   $('translation-result').textContent = result?.pending ? '正在翻译…' : result?.value ??
-    (result?.error ? translationErrors[result.error] ?? translationErrors.unavailable : '');
+    (result?.error ? errorMessage(result.error) : '');
   $('copy').hidden = !result?.value;
   $('retry-translation').hidden = !result?.error || result.error === 'tooLong';
 }
 
 async function translate(tab) {
+  if (pageOptions.enabled) return;
+  const { provider, direction } = prefs;
   const key = translationKey();
   const request = ++tab.request;
   tab.result = null;
-  if (!tab.text || !approved.includes(prefs.provider)) { if (tab === active) renderTranslation(); return; }
+  const text = tab.text;
+  if (!text || !providerStates.get(provider)?.approved) { if (tab === active) renderTranslation(); return; }
   tab.result = { key, pending: true };
   if (tab === active) renderTranslation();
   let result;
-  try { result = await api.translate(prefs.provider, prefs.direction, tab.text); }
+  try {
+    let context;
+    if (provider === 'caiyun' && direction.startsWith('automatic') && text.length < 12 && tab.pdf) {
+      try {
+        const page = await tab.pdf.getPage(tab.selectionPage);
+        const content = await page.getTextContent();
+        context = content.items.map(item => item.str ?? '').join(' ').slice(0, 1000);
+      } catch { /* use the selection alone */ }
+    }
+    if (request !== tab.request || byId.get(tab.id) !== tab) return;
+    result = await api.translate(provider, direction, text, context);
+  }
   catch { result = { error: 'unavailable' }; }
   if (request !== tab.request || byId.get(tab.id) !== tab) return;
+  if (result?.error === 'signInRequired') showDoubaoSignInRequired();
   tab.result = { key, ...result };
   if (tab === active) renderTranslation();
 }
 
 function captureSelection() {
-  if (!ready || !active) return;
+  if (!ready || !active || pageOptions.enabled) return;
   const selection = getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) {
     if (active.text) {
+      active.selection = null;
+      active.restoreSelection = false;
+      active.sampleTranslation = false;
+      clearRestoredSelection();
       active.text = '';
       void translate(active);
     }
     return;
   }
-  const from = selection.anchorNode?.parentElement?.closest('.page');
-  const to = selection.focusNode?.parentElement?.closest('.page');
-  if (!from || !to || !pdfContainer.contains(from) || !pdfContainer.contains(to)) return;
+  const saved = rememberSelection(pdfContainer, selection);
+  if (!saved) return;
+  clearRestoredSelection();
   const text = selection.toString().replace(/\u00ad/g, '').trim();
   if (!text) return;
   const tab = active;
-  const page = Number(from.dataset.pageNumber);
+  const page = saved.start.page;
+  tab.selection = saved;
+  tab.restoreSelection = false;
   if (text === tab.text && page === tab.selectionPage) return;
+  tab.sampleTranslation = false;
   tab.text = text;
   tab.selectionPage = page;
   void translate(tab);
 }
 function queueSelection() {
+  if (pageOptions.enabled) return;
   clearTimeout(selectionTimer);
+  selectionTimer = null;
   if (getSelection()?.isCollapsed) {
     captureSelection();
     return;
   }
-  selectionTimer = setTimeout(captureSelection, 120);
+  selectionTimer = setTimeout(() => { selectionTimer = null; captureSelection(); }, 120);
 }
 pdfContainer.addEventListener('pointerup', event => { if (event.button === 0 && event.target.closest('.page')) queueSelection(); });
 pdfContainer.addEventListener('keyup', event => {
   if (event.shiftKey || event.key.startsWith('Arrow')) queueSelection();
 });
+document.addEventListener('copy', event => {
+  if (pageOptions.enabled || !active?.restoreSelection || !active.selection || active.selection.start.page === active.selection.end.page ||
+      !pdfContainer.contains(document.activeElement) || !getSelection()?.isCollapsed || !event.clipboardData) return;
+  event.clipboardData.setData('text/plain', active.text);
+  event.preventDefault();
+});
 $('approve').addEventListener('click', async () => {
   const provider = prefs.provider;
-  approved = await api.approve(provider);
-  if (active?.text && prefs.provider === provider) void translate(active);
-  else renderTranslation();
+  try {
+    const status = await api.approve(provider, providerStates.get(provider)?.endpoint);
+    providerStates.set(provider, status);
+    if (active?.text && !active.sampleTranslation && prefs.provider === provider && status.approved) void translate(active);
+    else renderTranslation();
+  } catch { notify(errorMessage('unavailable')); }
 });
 $('retry-translation').addEventListener('click', () => { if (active?.text) void translate(active); });
 $('copy').addEventListener('click', async () => {
-  const text = active?.result?.value;
+  const text = $('result').hidden ? '' : $('translation-result').textContent;
   if (!text) return;
   try { await api.copy(text); notify('已复制译文。'); }
   catch { notify('请选中译文后按 Ctrl+C 复制。'); }
 });
-for (const id of ['provider', 'direction']) $(id).addEventListener('change', () => {
+for (const id of ['provider', 'direction']) $(id).addEventListener('change', async () => {
   prefs[id] = $(id).value;
   api.preferences(prefs);
-  if (active?.text) void translate(active);
+  const provider = prefs.provider;
+  if (active) active.request++;
+  if (pageOptions.enabled) {
+    stopPageTranslation();
+    renderTranslation();
+    if (id === 'provider') void refreshPageOptions();
+    else queuePageTranslation();
+    return;
+  }
+  if (id === 'provider') await readProviderStatus(provider);
+  if (prefs.provider !== provider || pageOptions.enabled) return;
+  if (active?.sampleTranslation && !prefs.direction.endsWith('Chinese')) active.sampleTranslation = false;
+  if (active?.text && !active.sampleTranslation) void translate(active);
+  else renderTranslation();
+});
+
+function configurationFields(id, provider) {
+  const fields = [];
+  if (provider.allowsEndpoint) fields.push(['endpoint', '服务地址', provider.endpoint || 'https://…']);
+  if (provider.usesModel) fields.push(['model', id === 'azureOpenAI' ? '部署名称' : '模型', provider.model]);
+  if (provider.requiresAccount) fields.push(['account', { tencent: 'SecretId', transmart: 'Client Key', youdao: '应用 ID（App Key）', youdaoAI: '应用 ID（App Key）' }[id] ?? '应用 ID']);
+  if (provider.requiresSecret || provider.hasOptionalSecret) fields.push(['secret',
+    id === 'tencent' ? 'SecretKey' :
+      ['baidu', 'youdao', 'youdaoAI'].includes(id) ? '应用密钥' : provider.hasOptionalSecret ? 'API 密钥（可选）' : 'API 密钥']);
+  if (provider.usesRegion) fields.push(['region', '区域', id === 'tencent' ? 'ap-beijing' : 'eastasia']);
+  return fields;
+}
+
+const configurationHints = {
+  googleBrowser: '请输入你获授权使用的 Google 网页翻译 API 密钥。',
+  azureOpenAI: '填写 Azure 资源地址与部署名称。可用资源根地址或 /openai/v1。',
+  bilibili: '可填写 Index-Translate-2B、Index-Translate-9B 或默认的 Index-Translate-35B-A3B。',
+};
+
+async function configureProvider(id = prefs.provider) {
+  const provider = providers[id];
+  if (provider?.signIn) {
+    try {
+      const result = await api.openDoubaoLogin();
+      if (result?.error) notify('无法打开豆包登录页面。请检查网络后重试。');
+    } catch { notify('无法打开豆包登录页面。请检查网络后重试。'); }
+    return;
+  }
+  if (!provider?.isConfigurable || $('provider-dialog').open) return;
+  let saved;
+  try { saved = await api.providerConfiguration(id); }
+  catch { saved = { error: 'secureStorage' }; }
+  if ((id !== prefs.provider && (!pageOptions.enabled || id !== pageOptions.secondary)) || $('provider-dialog').open) return;
+  if (saved.error) { notify(errorMessage(saved.error)); return; }
+  editingProvider = id;
+  $('provider-dialog-title').textContent = provider.name;
+  $('provider-fields').replaceChildren();
+  for (const [name, title, placeholder = ''] of configurationFields(id, provider)) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.name = name;
+    input.type = name === 'secret' ? 'password' : 'text';
+    input.placeholder = placeholder;
+    input.value = saved.value[name] ?? '';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    label.append(title, input);
+    $('provider-fields').append(label);
+  }
+  const hint = ['deepLX', 'transmart', 'hyMT'].includes(id) ? '可填写 HTTPS 地址或本机 HTTP 地址。' : configurationHints[id];
+  $('provider-hint').textContent = hint ?? '';
+  $('provider-hint').hidden = !hint;
+  $('provider-error').hidden = true;
+  $('provider-dialog').showModal();
+}
+
+for (const id of ['configure-provider', 'configure-consent']) $(id).addEventListener('click', () => configureProvider());
+$('provider-cancel').addEventListener('click', () => $('provider-dialog').close());
+$('provider-dialog').addEventListener('close', () => {
+  if ($('provider-dialog').open) return;
+  editingProvider = null;
+  $('provider-fields').replaceChildren();
+});
+$('provider-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const provider = editingProvider;
+  if (!provider || $('provider-save').disabled) return;
+  $('provider-save').disabled = true;
+  $('provider-error').hidden = true;
+  let status;
+  try { status = await api.saveConfiguration(provider, Object.fromEntries(new FormData(event.target))); }
+  catch { status = { error: 'secureStorage' }; }
+  finally { $('provider-save').disabled = false; }
+  if (status.error) {
+    if (editingProvider === provider) {
+      $('provider-error').textContent = errorMessage(status.error);
+      $('provider-error').hidden = false;
+    }
+    return;
+  }
+  providerStates.set(provider, status);
+  pageTranslation.invalidate();
+  for (const tab of tabs) {
+    if (!tab.result?.key.startsWith(`${provider}/`)) continue;
+    tab.request++;
+    tab.result = null;
+  }
+  if (editingProvider === provider) $('provider-dialog').close();
+  if (pageOptions.enabled) { void refreshPageOptions(); return; }
+  if (prefs.provider === provider && active?.text && !active.sampleTranslation) void translate(active);
   else renderTranslation();
 });
 
 async function pickFiles() { receive(await api.open()); }
+async function openSample() { receive(await api.sample()); }
 for (const id of ['open', 'home-open']) $(id).addEventListener('click', pickFiles);
-$('sample').addEventListener('click', async () => receive(await api.sample()));
+$('sample').addEventListener('click', openSample);
 const reading = $('reading');
 window.addEventListener('dragover', event => {
   if (!event.dataTransfer.types.includes('Files')) return;
@@ -810,6 +1423,12 @@ $('tabs').addEventListener('keydown', event => {
 function switchTab(step) {
   if (tabs.length > 1) activate(tabs[(tabs.indexOf(active) + step + tabs.length) % tabs.length]);
 }
+const menuCommands = {
+  open: pickFiles, recent: reopenRecent, clearRecent, sample: openSample,
+  closeTab: () => { if (active) closeTab(active); },
+  find: () => { if (ready) setSearch(true); },
+  zoomIn: () => stepZoom(1), zoomOut: () => stepZoom(-1), zoom: setZoom, switchTab,
+};
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape') {
@@ -817,34 +1436,75 @@ document.addEventListener('keydown', event => {
     else if (searchOpen) { hideSearch(); pdfContainer.focus(); }
     return;
   }
-  if (!event.ctrlKey && !event.metaKey) return;
-  const commands = { o: pickFiles, w: () => { if (active) closeTab(active); }, f: () => { if (ready) setSearch(true); },
-    '+': () => stepZoom(1), '=': () => stepZoom(1), '-': () => stepZoom(-1), '0': () => setZoom('1'),
-    tab: () => switchTab(event.shiftKey ? -1 : 1) };
-  const command = commands[event.key.toLowerCase()];
-  if (!command) return;
+  if (!event.ctrlKey || event.altKey || event.metaKey) return;
+  const key = event.key.toLowerCase();
+  const commands = { o: 'open', w: 'closeTab', f: 'find', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut', '0': 'zoom', tab: 'switchTab' };
+  if (!Object.hasOwn(commands, key) || (event.shiftKey && key === 'w')) return;
   event.preventDefault();
-  void command();
+  const value = key === '0' ? '1' : key === 'tab' ? (event.shiftKey ? -1 : 1) : undefined;
+  void runMenuCommand(commands[key], value);
 });
-window.addEventListener('beforeunload', () => { captureView(); api.flush(); });
+window.addEventListener('beforeunload', () => { stopPageTranslation(); captureView(); api.flush(); });
+
+async function runMenuCommand(name, value) {
+  if (!Object.hasOwn(menuCommands, name) || document.querySelector('dialog[open]')) return;
+  try { await menuCommands[name](value); }
+  catch { notify('无法执行此操作。'); }
+}
 
 async function boot() {
   api.onFiles(receive);
+  api.onCommand((name, value) => { void runMenuCommand(name, value); });
+  api.onDoubaoSessionChanged(() => { void refreshDoubaoSession(); });
   const restored = await api.restore();
-  approved = restored.approved;
   providers = restored.providers;
   recent = restored.recent;
   Object.assign(prefs, restored.preferences);
-  for (const [id, provider] of Object.entries(providers)) $('provider').append(new Option(provider.name, id));
+  for (const builtIn of [true, false]) {
+    const group = document.createElement('optgroup');
+    group.label = builtIn ? '内置服务' : '可配置服务';
+    for (const [id, provider] of Object.entries(providers)) {
+      if (provider.builtIn === builtIn) group.append(new Option(provider.name, id));
+    }
+    $('provider').append(group);
+  }
   $('provider').value = prefs.provider;
   $('direction').value = prefs.direction;
   layout();
   renderRecent();
+  const status = readProviderStatus(prefs.provider);
   addFiles(restored.tabs);
+  const startupFiles = await api.startupFiles();
   initialized = true;
-  if (tabs.length) activate(byId.get(restored.active) ?? tabs[0]);
+  if (startupFiles.files.length) receive(startupFiles);
+  else if (tabs.length) activate(byId.get(restored.active) ?? tabs[0]);
+  else if (restored.showSample) await openSample();
   else { updateDocument(); renderNavigation(); renderTranslation(); saveSession(); }
+  if (!startupFiles.files.length && startupFiles.failed) receive(startupFiles);
   if (restored.missing) notify(`${restored.missing} 个上次打开的文件无法访问。`);
   api.ready();
+  await status;
+  if (active?.text && !active.sampleTranslation && !active.result) void translate(active);
+  else renderTranslation();
+}
+async function refreshDoubaoSession() {
+  for (const [id, provider] of Object.entries(providers)) {
+    if (!provider.signIn) continue;
+    providerStates.delete(id);
+    pageProviderStates.delete(id);
+    for (const tab of tabs) {
+      if (!tab.result?.key.startsWith(`${id}/`)) continue;
+      tab.request++;
+      tab.result = null;
+    }
+  }
+  pageTranslation.invalidate();
+  if (pageOptions.enabled) { await refreshPageOptions(); return; }
+  const provider = prefs.provider;
+  if (!providers[provider]?.signIn) return;
+  const status = await readProviderStatus(provider);
+  if (!pageOptions.enabled && prefs.provider === provider && active?.text && !active.sampleTranslation && status?.approved) {
+    void translate(active);
+  } else renderTranslation();
 }
 void boot().catch(() => notify('无法恢复阅读窗口。请重新启动应用。'));

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-11
+
+- Added a Windows 11 x64 reader build with PDF tabs, session recovery, navigation, search, and the macOS translation service catalog.
+- Added experimental Windows page translation with original-layout and reflow views, optional second-engine concurrency, and next-page pretranslation.
+- Refined Windows toolbars, icons, dark mode, and resizable panes.
+- Added in-app Doubao sign-in on both platforms. All three Doubao entries share the app's web session.
+- Added a Windows installer and an update flow for signed installer builds.
+
 ## 0.5.0 - 2026-12-10
 
 - Added editable custom outlines for PDFs without an embedded outline. Chapter detection runs locally and handles common two-column layouts and wrapped headings. Custom entries are saved for reopening the same PDF.

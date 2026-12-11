@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const pathKey = file => process.platform === 'win32' ? file.toLowerCase() : file;
 const fileID = file => createHash('sha256').update(pathKey(file)).digest('hex');
+const fileLabel = filename => ({ name: path.basename(filename), directory: path.dirname(filename) });
 const validZoom = zoom => zoom === 'page-width' || (typeof zoom === 'string' && Number(zoom) >= 0.15 && Number(zoom) <= 4);
 const fileRevision = info => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 const readFlags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
@@ -31,7 +32,8 @@ class Workspace {
     let saved;
     try { saved = JSON.parse(readFileSync(statePath, 'utf8')); } catch { saved = {}; }
     this.state = {
-      tabs: [], active: null, recent: [], views: {}, outlines: {}, preferences: {}, approved: [], ...saved,
+      tabs: [], active: null, recent: [], views: {}, outlines: {}, preferences: {}, approved: [],
+      providerConfigurations: {}, sessionCreated: Boolean(saved?.tabs?.length || saved?.recent?.length), ...saved,
     };
   }
 
@@ -49,7 +51,7 @@ class Workspace {
           document = { filename, size, revision: fileRevision(info) };
           this.documents.set(id, document);
         }
-        return { id, size: document.size, name: path.basename(filename), view: this.state.views[id] ?? null };
+        return { id, size: document.size, ...fileLabel(filename), view: this.state.views[id] ?? null };
       } catch { return null; }
     }));
     return [...new Map(results.filter(Boolean).map(file => [file.id, file])).values()];
@@ -59,24 +61,32 @@ class Workspace {
     const recent = this.recent();
     const tabs = await this.open(this.state.tabs);
     const active = tabs.find(file => file.id === this.state.active)?.id ?? tabs[0]?.id ?? null;
-    return { tabs, recent, active, missing: this.state.tabs.length - tabs.length,
+    return { tabs, recent, active, missing: this.state.tabs.length - tabs.length, showSample: !this.state.sessionCreated,
       preferences: this.state.preferences, approved: this.state.approved };
   }
 
   pathFor(id) { return this.documents.get(id)?.filename; }
 
   async refresh(id) {
-    const file = this.pathFor(id);
-    return file ? (await this.open([file], true))[0] ?? null : null;
+    const previous = this.documents.get(id);
+    if (!previous) return null;
+    const [file] = await this.open([previous.filename], true);
+    if (file && previous.sample) this.markSample(file.id);
+    return file ?? null;
+  }
+
+  markSample(id) {
+    const document = this.documents.get(id);
+    if (document) document.sample = true;
   }
 
   recent() {
-    return this.state.recent.map(filename => ({ id: fileID(filename), name: path.basename(filename) }));
+    return this.state.recent.map(filename => ({ id: fileID(filename), ...fileLabel(filename) }));
   }
 
   recordOpened(id) {
     const file = this.pathFor(id);
-    if (!file) return this.recent();
+    if (!file || this.documents.get(id).sample) return this.recent();
     this.state.recent = [file, ...this.state.recent.filter(item => pathKey(item) !== pathKey(file))].slice(0, 10);
     this.schedule();
     return this.recent();
@@ -93,15 +103,21 @@ class Workspace {
   }
 
   setSession(ids, active) {
-    this.state.tabs = [...new Set(ids)].map(id => this.pathFor(id)).filter(Boolean);
-    this.state.active = ids.includes(active) ? active : null;
+    const documents = [...new Set(ids)].filter(id => {
+      const document = this.documents.get(id);
+      return document && !document.sample;
+    });
+    this.state.tabs = documents.map(id => this.pathFor(id));
+    this.state.active = documents.includes(active) ? active : null;
+    if (documents.length) this.state.sessionCreated = true;
     this.schedule();
   }
 
   forget(id) { this.documents.delete(id); }
 
   setView(id, view) {
-    if (!this.pathFor(id) || !view || !Number.isInteger(view.page) || view.page < 1 ||
+    const document = this.documents.get(id);
+    if (!document || document.sample || !view || !Number.isInteger(view.page) || view.page < 1 ||
         !Number.isFinite(view.left) || !Number.isFinite(view.top) || !validZoom(view.zoom)) return;
     const { page, left, top, zoom } = view;
     this.state.views[id] = { page, left, top, zoom };
@@ -138,6 +154,24 @@ class Workspace {
     if (!this.state.approved.includes(provider)) this.state.approved.push(provider);
     this.schedule();
     return this.state.approved;
+  }
+
+  providerConfiguration(provider) {
+    const configurations = this.state.providerConfigurations;
+    return Object.hasOwn(configurations, provider) ? configurations[provider] : undefined;
+  }
+
+  saveProviderConfiguration(provider, ciphertext, revokeApproval) {
+    const previous = this.state;
+    this.state = {
+      ...previous,
+      providerConfigurations: { ...previous.providerConfigurations, [provider]: ciphertext },
+      approved: revokeApproval ? previous.approved.filter(id => id !== provider) : previous.approved,
+    };
+    if (this.flush()) return true;
+    this.state = previous;
+    this.schedule();
+    return false;
   }
 
   schedule() {
