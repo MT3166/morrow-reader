@@ -10,6 +10,11 @@ struct TranslationPane: View {
     private var storageError = State<String?>(wrappedValue: nil)
     private let settingsStore = TranslationSettingsStore()
 
+    init(model: ReaderModel, setDirection: @escaping @MainActor (TranslationDirection) -> Void) {
+        self.model = model
+        self.setDirection = setDirection
+    }
+
     private var copiedText: String? {
         get { copyState.wrappedValue }
         nonmutating set { copyState.wrappedValue = newValue }
@@ -92,12 +97,7 @@ struct TranslationPane: View {
         .onChange(of: model.doubaoSession.revision) {
             model.refreshDoubaoTranslation()
         }
-        .task(id: model.translationProvider) {
-            if model.translationProvider.requiresSignIn {
-                await model.doubaoSession.refresh()
-                if !Task.isCancelled { model.refreshDoubaoTranslation() }
-            }
-        }
+        .onChange(of: model.translationProvider, initial: true) { refreshDoubaoSignIn() }
         .sheet(isPresented: showsDoubaoSignIn.projectedValue, onDismiss: {
             Task { await model.doubaoSession.refresh() }
         }) {
@@ -114,6 +114,14 @@ struct TranslationPane: View {
                 model.setTranslationSettings(settings)
                 storageError.wrappedValue = nil
             }
+        }
+    }
+
+    private func refreshDoubaoSignIn() {
+        guard model.translationProvider.requiresSignIn else { return }
+        Task { @MainActor in
+            await model.doubaoSession.refresh()
+            model.refreshDoubaoTranslation()
         }
     }
 
