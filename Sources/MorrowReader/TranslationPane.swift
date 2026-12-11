@@ -97,7 +97,7 @@ struct TranslationPane: View {
         .onChange(of: model.doubaoSession.revision) {
             model.refreshDoubaoTranslation()
         }
-        .onChange(of: model.translationProvider, initial: true) { refreshDoubaoSignIn() }
+        .onChange(of: model.translationProvider.rawValue, initial: true) { refreshDoubaoSignIn() }
         .sheet(isPresented: showsDoubaoSignIn.projectedValue, onDismiss: {
             Task { await model.doubaoSession.refresh() }
         }) {
@@ -134,17 +134,17 @@ struct TranslationPane: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
                 Picker("翻译服务", selection: Binding(
-                    get: { model.translationProvider },
-                    set: selectProvider
+                    get: { model.translationProvider.rawValue },
+                    set: { if let provider = TranslationProvider(rawValue: $0) { selectProvider(provider) } }
                 )) {
                     Section("内置服务") {
                         ForEach(TranslationProvider.allCases.filter(\.details.builtIn)) { provider in
-                            Text(provider.name).tag(provider)
+                            Text(provider.name).tag(provider.rawValue)
                         }
                     }
                     Section("可配置服务") {
                         ForEach(TranslationProvider.allCases.filter { !$0.details.builtIn }) { provider in
-                            Text(provider.name).tag(provider)
+                            Text(provider.name).tag(provider.rawValue)
                         }
                     }
                 }
