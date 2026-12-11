@@ -1,23 +1,30 @@
 {
   "name": "morrow-reader-windows",
   "productName": "Morrow Reader",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "PDF reader with inline selection translation",
   "author": "Morrow Reader contributors",
   "license": "MIT",
   "private": true,
   "main": "main.cjs",
-  "engines": { "node": ">=22.13.0 <23 || >=24" },
+  "engines": {
+    "node": ">=22.13.0 <23 || >=24"
+  },
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.cjs",
-    "package": "node package.cjs"
+    "package": "node package.cjs",
+    "package:installer": "node package.cjs --installer"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
+    "franc-min": "6.2.0",
+    "opencc-js": "1.4.2",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
-    "electron": "45.7.0"
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
   }
 }

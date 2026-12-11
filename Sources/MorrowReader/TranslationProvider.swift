@@ -79,7 +79,7 @@ enum TranslationProvider: String, CaseIterable, Identifiable {
         return .init(provider.name, interface, provider.endpoint, provider.model, builtIn: true)
     }
 
-    private static let doubaoEndpoint = "https://www.doubao.com/samantha/plugin/stream_article_translate"
+    private static let doubaoEndpoint = DoubaoSession.endpoint.absoluteString
 
     var usesModel: Bool {
         switch details.interface {
@@ -96,7 +96,8 @@ enum TranslationProvider: String, CaseIterable, Identifiable {
     var usesRegion: Bool { self == .tencent || self == .azureTranslator }
     var allowsEndpoint: Bool { !details.builtIn }
     var hasOptionalSecret: Bool { self == .deepLX || self == .transmart || self == .hyMT }
-    var requiresSecret: Bool { self != .google && self != .bing && self != .bilibili && !hasOptionalSecret }
+    var requiresSignIn: Bool { details.interface == .doubaoWeb }
+    var requiresSecret: Bool { self != .google && self != .bing && self != .bilibili && !hasOptionalSecret && !requiresSignIn }
     var isConfigurable: Bool { allowsEndpoint || usesModel || requiresSecret }
 
     var maximumLength: Int {

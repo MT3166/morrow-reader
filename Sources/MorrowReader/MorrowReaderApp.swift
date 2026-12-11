@@ -120,6 +120,7 @@ final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         titlebarMonitor = WindowTitlebarMonitor()
+        DoubaoSession.shared.observeCookies()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -130,6 +131,7 @@ final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         workspace.saveActivePresentation()
         titlebarMonitor?.stop()
+        DoubaoSession.shared.stopObservingCookies()
     }
 }
 

@@ -6,6 +6,7 @@ struct TranslationPane: View {
     let setDirection: @MainActor (TranslationDirection) -> Void
     private var copyState = State<String?>(wrappedValue: nil)
     private var configurationProvider = State<TranslationProvider?>(wrappedValue: nil)
+    private var showsDoubaoSignIn = State(wrappedValue: false)
     private var storageError = State<String?>(wrappedValue: nil)
     private let settingsStore = TranslationSettingsStore()
 
@@ -88,6 +89,20 @@ struct TranslationPane: View {
         .accessibilityLabel("划词翻译")
         .onChange(of: model.selection) { copiedText = nil }
         .onChange(of: model.request?.id) { copiedText = nil }
+        .onChange(of: model.doubaoSession.revision) {
+            model.refreshDoubaoTranslation()
+        }
+        .task(id: model.translationProvider) {
+            if model.translationProvider.requiresSignIn {
+                await model.doubaoSession.refresh()
+                if !Task.isCancelled { model.refreshDoubaoTranslation() }
+            }
+        }
+        .sheet(isPresented: showsDoubaoSignIn.projectedValue, onDismiss: {
+            Task { await model.doubaoSession.refresh() }
+        }) {
+            DoubaoSignInView(session: model.doubaoSession)
+        }
         .sheet(item: configurationProvider.projectedValue) { provider in
             ProviderConfigurationView(provider: provider, settings: model.translationSettings) { settings in
                 if model.approvedProviders.contains(provider),
@@ -122,7 +137,12 @@ struct TranslationPane: View {
                 }
                 .pickerStyle(.menu)
 
-                if model.translationProvider.isConfigurable {
+                if model.translationProvider.requiresSignIn {
+                    Button(model.doubaoSession.isSignedIn ? "豆包账户" : "登录豆包") {
+                        showsDoubaoSignIn.wrappedValue = true
+                    }
+                    .controlSize(.small)
+                } else if model.translationProvider.isConfigurable {
                     Button { configurationProvider.wrappedValue = model.translationProvider } label: {
                         Label("配置当前服务", systemImage: "gearshape")
                             .labelStyle(.iconOnly)
@@ -160,12 +180,14 @@ struct TranslationPane: View {
             let host = URL(string: model.translationSettings.endpoint(for: provider))?.host()
             Text(model.isTranslationConfigured
                  ? "启用后，划选的文字会发送至 \(host ?? provider.name)。"
-                 : "配置 \(provider.name) 后可开始翻译。")
+                 : provider.requiresSignIn ? "请登录豆包。会话过期时需重新登录。" : "配置 \(provider.name) 后可开始翻译。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if model.isTranslationConfigured {
                 Button("启用当前服务") { model.enableTranslation() }
+            } else if provider.requiresSignIn {
+                Button("登录豆包") { showsDoubaoSignIn.wrappedValue = true }
             } else {
                 Button("配置服务…") { configurationProvider.wrappedValue = provider }
             }
@@ -200,9 +222,13 @@ struct TranslationPane: View {
                 if !model.isTranslationEnabled { enableProvider }
             }
         case let .failed(message):
-            Text(message).font(.callout).foregroundStyle(.secondary)
-            Button("重试") { model.retryTranslation() }
-                .controlSize(.small)
+            if model.translationProvider.requiresSignIn && !model.isTranslationConfigured {
+                enableProvider
+            } else {
+                Text(message).font(.callout).foregroundStyle(.secondary)
+                Button("重试") { model.retryTranslation() }
+                    .controlSize(.small)
+            }
         }
     }
 }

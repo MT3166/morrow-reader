@@ -1,6 +1,8 @@
-import { AnnotationEditorType, AnnotationMode, getDocument, GlobalWorkerOptions, PDFDataRangeTransport }
+import { AnnotationEditorType, AnnotationMode, getDocument, GlobalWorkerOptions, OPS, PDFDataRangeTransport }
   from './node_modules/pdfjs-dist/build/pdf.mjs';
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from './node_modules/pdfjs-dist/web/pdf_viewer.mjs';
+
+export { OPS };
 
 const assets = new URL('./node_modules/pdfjs-dist/', import.meta.url);
 const asset = relative => new URL(relative, assets).href;

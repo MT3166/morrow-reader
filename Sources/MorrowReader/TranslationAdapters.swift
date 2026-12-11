@@ -31,7 +31,7 @@ enum TranslationAdapters {
         _ = try endpoint(for: provider, settings: settings)
         if provider.requiresSecret && settings.secret.isEmpty || provider.requiresAccount && settings.account.isEmpty
             || provider.usesModel && settings.model(for: provider).isEmpty { throw Failure.missingConfiguration }
-        if settings.secret.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+        if !provider.requiresSignIn && settings.secret.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
             throw Failure.invalidCredentials
         }
         if provider.usesRegion && !settings.region.isEmpty,
@@ -74,7 +74,6 @@ enum TranslationAdapters {
             let service = provider == .doubaoVolc ? "0" : provider == .doubaoMicrosoft ? "3" : "1"
             url.queryItems = doubaoQuery
             headers["Accept"] = "text/event-stream"
-            headers["Cookie"] = secret
             body = try json(["raw_text": [text], "target_lang": to, "translate_service": service])
         case .deepL:
             append("/translate", to: &url)

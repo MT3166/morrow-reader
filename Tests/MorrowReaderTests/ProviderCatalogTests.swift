@@ -20,11 +20,16 @@ struct ProviderCatalogTests {
         #expect(String(decoding: data, as: UTF8.self) == #"[[["Hello"],"auto","zh-CN"],"te_lib"]"#)
     }
 
-    @Test func doubaoCookieStaysOnTheFixedEndpointAndVariantsUseDifferentServices() throws {
+    @Test func doubaoVariantsUseSignInAndKeepCookiesOutOfManualSettings() throws {
         for (provider, service): (TranslationProvider, String) in [(.doubao, "1"), (.doubaoVolc, "0"), (.doubaoMicrosoft, "3")] {
+            #expect(provider.requiresSignIn)
+            #expect(!provider.isConfigurable)
+            #expect(!provider.requiresSecret)
+            let unsigned = try TranslationAdapters.request("Hello", provider: provider)
             let request = try TranslationAdapters.request("Hello", provider: provider, settings: .init(secret: "sessionid=fixture"))
             #expect(request.url?.host() == "www.doubao.com")
-            #expect(request.value(forHTTPHeaderField: "Cookie") == "sessionid=fixture")
+            #expect(unsigned.value(forHTTPHeaderField: "Cookie") == nil)
+            #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
             let data = try #require(request.httpBody)
             let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(body["translate_service"] as? String == service)

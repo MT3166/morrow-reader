@@ -1,0 +1,212 @@
+export class PageTranslation {
+  constructor({ readPage, splitText, translate, onUpdate }) {
+    Object.assign(this, { readPage, splitText, translate, onUpdate });
+    this.cache = new Map();
+    this.documents = new WeakMap();
+    this.nextDocumentId = 0;
+    this.current = null;
+    this.active = new Map();
+  }
+
+  key(document, page, providers, direction) {
+    if (!this.documents.has(document)) this.documents.set(document, ++this.nextDocumentId);
+    return JSON.stringify([this.documents.get(document), page, providers, direction]);
+  }
+
+  entry(options, page) {
+    const key = this.key(options.document, page, options.providers, options.direction);
+    let entry = this.cache.get(key);
+    if (!entry) {
+      entry = { key, page, options, blocks: null, loading: false, readVersion: 0, readError: null };
+      this.cache.set(key, entry);
+    } else {
+      this.cache.delete(key);
+      this.cache.set(key, entry);
+      entry.options = options;
+    }
+    return entry;
+  }
+
+  focus(options) {
+    const entry = this.entry(options, options.page);
+    this.current = entry;
+    const nextKey = options.prefetch && options.page < options.document.numPages
+      ? this.key(options.document, options.page + 1, options.providers, options.direction)
+      : null;
+    for (const other of this.cache.values()) {
+      if (other !== entry && other.key !== nextKey) this.cancel(other);
+    }
+    this.trim();
+    this.start(entry);
+  }
+
+  pauseForFocus(options) {
+    const key = this.key(options.document, options.page, options.providers, options.direction);
+    if (this.current?.key === key) {
+      if (!options.prefetch) {
+        this.current.options = options;
+        for (const other of this.cache.values()) if (other !== this.current) this.cancel(other);
+        this.emit(this.current);
+      }
+      return;
+    }
+    this.current = null;
+    for (const entry of this.cache.values()) if (entry.key !== key) this.cancel(entry);
+  }
+
+  start(entry) {
+    if (!entry.blocks && !entry.loading && !entry.readError) {
+      entry.loading = true;
+      const version = ++entry.readVersion;
+      this.emit(this.current);
+      Promise.resolve().then(() => this.readPage(entry.options.document, entry.page)).then(blocks => {
+        if (entry.readVersion !== version) return;
+        const maximumLength = Math.min(...entry.options.providers.map(provider => provider.maximumLength));
+        entry.blocks = this.splitText(blocks, maximumLength).map(block => ({ ...block, state: entry.options.providers.length ? 'pending' : 'error', ...(entry.options.providers.length ? {} : { error: 'No translation provider available' }) }));
+        entry.loading = false;
+        if (entry === this.current || this.isPrefetch(entry)) this.pump();
+      }).catch(error => {
+        if (entry.readVersion !== version) return;
+        entry.loading = false;
+        entry.readError = String(error?.message || error || 'Unable to read page');
+        this.emit(this.current);
+      });
+    } else if (entry === this.current) {
+      this.emit(entry);
+      this.pump();
+    } else if (this.isPrefetch(entry)) {
+      if (entry.blocks) this.dispatch(entry);
+      this.emit(this.current);
+    }
+  }
+
+  pump() {
+    const entry = this.current;
+    if (!entry || !entry.blocks) return;
+    this.dispatch(entry);
+    const pending = entry.blocks.filter(block => block.state === 'pending').length;
+    if (pending) {
+      const background = [...this.active.values()].filter(request => request.entry !== entry && !request.controller.signal.aborted);
+      for (const request of background.slice(0, pending)) this.cancelRequest(request);
+    } else if (entry.options.prefetch && entry.page < entry.options.document.numPages) {
+      const next = this.entry(entry.options, entry.page + 1);
+      this.start(next);
+      this.trim();
+    }
+    this.emit(entry);
+  }
+
+  dispatch(entry) {
+    for (const provider of entry.options.providers) {
+      if (this.active.size >= 2) break;
+      if (this.active.has(provider.id)) continue;
+      const block = entry.blocks.find(item => item.state === 'pending');
+      if (!block) break;
+      this.request(entry, block, provider);
+    }
+  }
+
+  request(entry, block, provider) {
+    const controller = new AbortController();
+    const request = { entry, block, controller };
+    block.state = 'active';
+    this.active.set(provider.id, request);
+    const work = Promise.resolve().then(() => {
+      if (controller.signal.aborted) return null;
+      return this.translate(provider.id, entry.options.direction, block.text, controller.signal);
+    });
+    work.then(result => {
+      if (controller.signal.aborted) return;
+      if (result && typeof result.value === 'string') {
+        block.translation = result.value;
+        block.state = 'done';
+      } else {
+        block.error = typeof result?.error === 'string' ? result.error : 'Translation failed';
+        block.state = 'error';
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted) {
+        block.error = String(error?.message || error || 'Translation failed');
+        block.state = 'error';
+      }
+    }).finally(() => {
+      if (this.active.get(provider.id) === request) this.active.delete(provider.id);
+      this.pump();
+    });
+  }
+
+  isPrefetch(entry) {
+    const current = this.current;
+    return Boolean(current && current.options.prefetch && current.page < current.options.document.numPages &&
+      entry.key === this.key(current.options.document, current.page + 1, current.options.providers, current.options.direction));
+  }
+
+  status(entry) {
+    const blocks = (entry.blocks || []).map(({ state, ...block }) => block);
+    const done = entry.blocks?.filter(block => block.state === 'done' || block.state === 'error').length || 0;
+    let phase = 'translating';
+    if (entry.loading || (!entry.blocks && !entry.readError)) phase = 'loading';
+    else if (entry.readError || entry.blocks.some(block => block.state === 'error')) phase = 'error';
+    else if (!entry.blocks.length) phase = 'empty';
+    else if (done === entry.blocks.length) phase = 'ready';
+    return { page: entry.page, phase, blocks, done, total: blocks.length };
+  }
+
+  emit(entry) {
+    if (!entry || entry !== this.current) return;
+    let prefetch = null;
+    if (entry.options.prefetch && entry.page < entry.options.document.numPages) {
+      const key = this.key(entry.options.document, entry.page + 1, entry.options.providers, entry.options.direction);
+      const next = this.cache.get(key);
+      if (next) {
+        const { page, phase, done, total } = this.status(next);
+        prefetch = { page, phase, done, total };
+      }
+    }
+    this.onUpdate({ ...this.status(entry), prefetch });
+  }
+
+  cancel(entry) {
+    entry.readVersion++;
+    entry.loading = false;
+    for (const request of this.active.values()) {
+      if (request.entry === entry) this.cancelRequest(request);
+    }
+  }
+
+  cancelRequest(request) {
+    request.block.state = 'pending';
+    request.controller.abort();
+  }
+
+  retry() {
+    if (!this.current) return;
+    this.current.readError = null;
+    for (const block of this.current.blocks || []) {
+      if (block.state === 'error' && this.current.options.providers.length) {
+        delete block.error;
+        block.state = 'pending';
+      }
+    }
+    this.start(this.current);
+  }
+
+  stop() {
+    for (const entry of this.cache.values()) this.cancel(entry);
+    this.current = null;
+  }
+
+  invalidate() {
+    this.stop();
+    this.cache.clear();
+  }
+
+  trim() {
+    while (this.cache.size > 12) {
+      const entry = [...this.cache.values()].find(item => item !== this.current);
+      if (!entry) break;
+      this.cancel(entry);
+      this.cache.delete(entry.key);
+    }
+  }
+}

@@ -17,7 +17,7 @@ extension TranslationAPI {
 enum TranslationAPI {
     enum Failure: String, Error, Decodable {
         case tooLong, blocked, rateLimit, invalidResponse, unavailable
-        case missingConfiguration, invalidEndpoint, invalidCredentials, authentication, unsupportedLanguage
+        case missingConfiguration, invalidEndpoint, invalidCredentials, authentication, unsupportedLanguage, signInRequired
     }
 
     static func request(for text: String, using provider: TranslationProvider,
@@ -26,9 +26,10 @@ enum TranslationAPI {
         return try TranslationAdapters.request(text, provider: provider, settings: settings, direction: direction)
     }
 
+    @MainActor
     static func translate(_ text: String, using provider: TranslationProvider,
                           settings: TranslationSettings = .init(), direction: TranslationDirection = .automaticToChinese,
-                          context: String? = nil) async throws -> String {
+                          context: String? = nil, doubaoSession: DoubaoSession = .shared) async throws -> String {
         guard text.utf16.count <= provider.maximumLength else { throw Failure.tooLong }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -52,6 +53,16 @@ enum TranslationAPI {
             break
         }
         let request = try TranslationAdapters.request(text, provider: provider, settings: settings, source: source, direction: direction)
+        if provider.requiresSignIn {
+            let signed = try await doubaoSession.authenticate(request)
+            do {
+                let data = try await fetch(signed.request, with: session)
+                return try TranslationResponse.text(from: data, provider: provider)
+            } catch Failure.authentication {
+                doubaoSession.reject(signed.identity)
+                throw Failure.signInRequired
+            }
+        }
         let data = try await fetch(request, with: session)
         return try TranslationResponse.text(from: data, provider: provider)
     }
@@ -105,6 +116,7 @@ enum TranslationAPI {
         case Failure.invalidEndpoint: "服务地址无效。请输入 HTTPS 地址或本机 HTTP 地址。"
         case Failure.invalidCredentials: "请检查密钥、模型名称或区域的格式。"
         case Failure.authentication: "\(provider.name)未通过认证。请检查密钥或更新登录会话。"
+        case Failure.signInRequired: "请登录豆包。会话过期时需重新登录。"
         case Failure.unsupportedLanguage: "\(provider.name)不支持或无法识别当前语言。"
         case let error as URLError where error.code == .notConnectedToInternet: "无法连接网络，请检查网络后重试。"
         case let error as URLError where error.code == .timedOut: "翻译请求超时，请重试。"

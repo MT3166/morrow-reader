@@ -68,7 +68,6 @@ struct ProviderConfigurationView: View {
         switch provider {
         case .tencent: "SecretKey"
         case .baidu, .youdao, .youdaoAI: "应用密钥"
-        case .doubao, .doubaoVolc, .doubaoMicrosoft: "本人豆包会话 Cookie"
         default: provider.hasOptionalSecret ? "API 密钥（可选）" : "API 密钥"
         }
     }
@@ -76,7 +75,6 @@ struct ProviderConfigurationView: View {
     private var hint: String? {
         switch provider {
         case .googleBrowser: "请输入你获授权使用的 Google 网页翻译 API 密钥。"
-        case .doubao, .doubaoVolc, .doubaoMicrosoft: "使用你自己的登录会话。会话信息保存在本机钥匙串，只发送给豆包。"
         case .azureOpenAI: "填写 Azure 资源地址与部署名称。可用资源根地址或 /openai/v1。"
         case .deepLX, .transmart, .hyMT: "填写你使用的服务地址。HTTPS 地址和本机 HTTP 地址均可。"
         case .bilibili: "可填写 Index-Translate-2B、Index-Translate-9B 或默认的 Index-Translate-35B-A3B。"

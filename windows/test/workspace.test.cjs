@@ -1,15 +1,16 @@
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { Workspace } = require('../workspace.cjs');
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'morrow-workspace-'));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'morrow-workspace-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = name => {
     const path = join(directory, `${name}.pdf`);
+    mkdirSync(join(path, '..'), { recursive: true });
     writeFileSync(path, '%PDF-test');
     return path;
   };
@@ -34,6 +35,61 @@ test('restores tab order, active file, PDF coordinates, zoom, and recent files',
   assert.deepEqual(restored.tabs[0].view, { page: 3, left: 10, top: 165, zoom: '1.5' });
   assert.equal(restored.tabs[1].view.zoom, 'page-width');
   assert.deepEqual(restored.recent.map(file => file.id), [b.id, a.id]);
+});
+
+test('keeps the folders of same-named PDFs available in restored tabs and recent files', async t => {
+  const { file, state } = fixture(t);
+  const first = file(join('drafts', 'report'));
+  const second = file(join('final', 'report'));
+  const workspace = new Workspace(state);
+  const [draft, final] = await workspace.open([first, second]);
+  workspace.setSession([draft.id, final.id], final.id);
+  workspace.recordOpened(draft.id);
+  workspace.recordOpened(final.id);
+  workspace.flush();
+
+  const restarted = new Workspace(state);
+  const { tabs, recent } = await restarted.restore();
+  const labels = files => files.map(({ name, directory }) => [name, directory]);
+  const draftLabel = ['report.pdf', join(first, '..')];
+  const finalLabel = ['report.pdf', join(second, '..')];
+  assert.deepEqual(labels(tabs), [draftLabel, finalLabel]);
+  assert.deepEqual(labels(recent), [finalLabel, draftLabel]);
+  assert.equal((await restarted.reopen(recent[1].id)).id, draft.id);
+});
+
+test('introduces the sample until a real file session has been created', async t => {
+  const { file, state } = fixture(t);
+  const workspace = new Workspace(state);
+  const sampleFile = file('sample');
+  const [sample] = await workspace.open([sampleFile]);
+  assert.equal((await workspace.restore()).showSample, true);
+  workspace.markSample(sample.id);
+  workspace.recordOpened(sample.id);
+  workspace.setSession([sample.id], sample.id);
+  workspace.flush();
+  const restarted = new Workspace(state);
+  const intro = await restarted.restore();
+  assert.equal(intro.showSample, true);
+  assert.deepEqual(intro.tabs, []);
+  assert.deepEqual(intro.recent, []);
+
+  const [document] = await restarted.open([file('document')]);
+  restarted.setSession([document.id], document.id);
+  restarted.setSession([], null);
+  restarted.flush();
+  assert.equal((await new Workspace(state).restore()).showSample, false);
+});
+
+test('keeps encrypted provider settings and revokes approval when switching service addresses', t => {
+  const { state } = fixture(t);
+  const workspace = new Workspace(state);
+  workspace.approve('deepLX');
+  assert.equal(workspace.saveProviderConfiguration('deepLX', 'ciphertext', true), true);
+  const restarted = new Workspace(state);
+  assert.equal(restarted.providerConfiguration('deepLX'), 'ciphertext');
+  assert.deepEqual(restarted.state.approved, []);
+  assert.equal(restarted.providerConfiguration('toString'), undefined);
 });
 
 test('restricts local access to authorized documents and skips missing tabs on restore', async t => {
