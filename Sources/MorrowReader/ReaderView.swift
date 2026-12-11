@@ -18,6 +18,19 @@ struct ReaderView: View {
     private var passwordState = State(wrappedValue: "")
     private var searchState = State(wrappedValue: "")
 
+    init(model: ReaderModel, openPDFs: @escaping () -> Void, openFiles: @escaping ([URL]) -> Void,
+         isFinding: Binding<Bool>, unlock: @escaping (String) -> Void, cancelUnlock: @escaping () -> Void,
+         setTranslationDirection: @escaping @MainActor (TranslationDirection) -> Void, showsOutline: Bool) {
+        self.model = model
+        self.openPDFs = openPDFs
+        self.openFiles = openFiles
+        self._isFinding = isFinding
+        self.unlock = unlock
+        self.cancelUnlock = cancelUnlock
+        self.setTranslationDirection = setTranslationDirection
+        self.showsOutline = showsOutline
+    }
+
     private var password: String {
         get { passwordState.wrappedValue }
         nonmutating set { passwordState.wrappedValue = newValue }

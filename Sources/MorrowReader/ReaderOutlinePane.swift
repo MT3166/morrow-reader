@@ -6,6 +6,8 @@ struct ReaderOutlinePane: View {
     private var draftState = State<ChapterDraft?>(wrappedValue: nil)
     private var confirmsRegeneration = State(wrappedValue: false)
 
+    init(model: ReaderModel) { self.model = model }
+
     private var selectedSection: OutlineEntry.ID? {
         get { selectionState.wrappedValue }
         nonmutating set { selectionState.wrappedValue = newValue }
@@ -231,6 +233,15 @@ private struct OutlineRow: View {
     var edit: (() -> Void)? = nil
     var editing = false
     private var expansion = State(wrappedValue: false)
+
+    init(entry: OutlineEntry, activeID: OutlineEntry.ID?, action: @escaping (OutlineEntry) -> Void,
+         edit: (() -> Void)? = nil, editing: Bool = false) {
+        self.entry = entry
+        self.activeID = activeID
+        self.action = action
+        self.edit = edit
+        self.editing = editing
+    }
 
     private var isExpanded: Bool {
         get { expansion.wrappedValue }
