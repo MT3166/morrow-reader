@@ -16,6 +16,11 @@ struct ReaderWindow: View {
     private var reader: ReaderModel { workspace.activeReader }
     private var controls: PDFControls { reader.controls }
 
+    init(workspace: ReaderWorkspace, openPDFs: @escaping () -> Void) {
+        self.workspace = workspace
+        self.openPDFs = openPDFs
+    }
+
     var body: some View {
         let selectedID = workspace.selectedID
         VStack(spacing: 0) {
