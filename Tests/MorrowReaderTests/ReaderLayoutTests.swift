@@ -63,4 +63,36 @@ struct ReaderLayoutTests {
         view.layoutSubtreeIfNeeded()
         #expect(abs(view.scaleFactor - 1.5) < 0.01)
     }
+
+    @MainActor @Test func pdfWheelZoomAccumulatesAndRespectsDirectionAndLimits() throws {
+        _ = NSApplication.shared
+        let model = ReaderModel()
+        model.openSample()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let view = ReaderPDFView(frame: window.contentView!.bounds)
+        view.displayMode = .singlePageContinuous
+        view.minScaleFactor = PDFControls.minimumZoom
+        view.maxScaleFactor = PDFControls.maximumZoom
+        view.document = try #require(model.document)
+        view.controls = model.controls
+        model.controls.view = view
+        window.contentView?.addSubview(view)
+        model.controls.setZoom(1)
+        view.layoutSubtreeIfNeeded()
+        let page = try #require(view.document?.page(at: 0))
+        let bounds = page.bounds(for: view.displayBox)
+        let pagePoint = CGPoint(x: bounds.midX, y: bounds.midY)
+
+        view.zoomWheel(delta: 40, precise: true, reversed: false, at: view.convert(pagePoint, from: page))
+        #expect(abs(view.scaleFactor - 1) < 0.01)
+        view.zoomWheel(delta: 60, precise: true, reversed: false, at: view.convert(pagePoint, from: page))
+        #expect(abs(view.scaleFactor - 1.2) < 0.01)
+        view.zoomWheel(delta: 1, precise: false, reversed: true, at: view.convert(pagePoint, from: page))
+        #expect(abs(view.scaleFactor - 1) < 0.01)
+        model.controls.setZoom(PDFControls.maximumZoom)
+        view.zoomWheel(delta: 1, precise: false, reversed: false, at: view.convert(pagePoint, from: page))
+        #expect(abs(view.scaleFactor - PDFControls.maximumZoom) < 0.01)
+        view.removeFromSuperview()
+    }
 }

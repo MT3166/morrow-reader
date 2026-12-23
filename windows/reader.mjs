@@ -440,21 +440,45 @@ function goToPage(raw) {
   if (Number.isInteger(page) && page > 0) links.goToPage(Math.min(page, displayed.pdf.numPages));
   pageField.value = viewer.currentPageNumber;
 }
-function setZoom(value) {
+function setZoom(value, pointer) {
   if (!ready) return;
+  const page = pointer?.target.closest('.page');
+  const before = page?.getBoundingClientRect();
   captureView();
   viewer.currentScaleValue = value;
+  if (before?.width && before.height) {
+    const after = page.getBoundingClientRect();
+    const x = (pointer.clientX - before.left) / before.width;
+    const y = (pointer.clientY - before.top) / before.height;
+    pdfContainer.scrollBy(after.left + x * after.width - pointer.clientX,
+      after.top + y * after.height - pointer.clientY);
+  }
   captureView();
   updateReaderControls();
 }
-function stepZoom(step) {
+const zoomFactor = 1.2;
+function stepZoom(step, pointer) {
   if (!ready) return;
-  const value = step > 0 ? viewer.currentScale * 1.2 : viewer.currentScale / 1.2;
-  setZoom(String(Math.min(4, Math.max(0.15, Math.round(value * 100) / 100))));
+  const value = viewer.currentScale * zoomFactor ** step;
+  const scale = Math.min(4, Math.max(0.15, Math.round(value * 100) / 100));
+  if (scale !== viewer.currentScale) setZoom(String(scale), pointer);
 }
 zoom.addEventListener('change', () => setZoom(zoom.value));
 $('zoom-in').addEventListener('click', () => stepZoom(1));
 $('zoom-out').addEventListener('click', () => stepZoom(-1));
+let wheelDelta = 0;
+pdfContainer.addEventListener('wheel', event => {
+  if (!event.ctrlKey) { wheelDelta = 0; return; }
+  event.preventDefault();
+  if (!ready) return;
+  const unit = event.deltaMode === 1 ? 3 : event.deltaMode === 2 ? 1 : 100;
+  if (Math.sign(wheelDelta) !== Math.sign(event.deltaY)) wheelDelta = 0;
+  wheelDelta += event.deltaY / unit;
+  const steps = Math.trunc(wheelDelta);
+  if (!steps) return;
+  wheelDelta -= steps;
+  stepZoom(-steps, event);
+}, { passive: false });
 $('previous-page').addEventListener('click', () => goToPage(viewer.currentPageNumber - 1));
 $('next-page').addEventListener('click', () => goToPage(viewer.currentPageNumber + 1));
 pageField.addEventListener('change', () => goToPage(pageField.value));

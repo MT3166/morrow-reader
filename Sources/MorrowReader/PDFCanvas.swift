@@ -19,6 +19,7 @@ struct PDFCanvas: NSViewRepresentable {
         view.maxScaleFactor = PDFControls.maximumZoom
         view.backgroundColor = .underPageBackgroundColor
         view.setAccessibilityLabel("PDF 原文")
+        view.controls = controls
         controls.view = view
         context.coordinator.connect(to: view)
         return view
@@ -30,6 +31,7 @@ struct PDFCanvas: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: ReaderPDFView, coordinator: Coordinator) {
+        view.stopWheelMonitor()
         NotificationCenter.default.removeObserver(coordinator)
     }
 
@@ -100,6 +102,75 @@ struct PDFCanvas: NSViewRepresentable {
 
 final class ReaderPDFView: PDFView {
     var positionToRestore: PDFDestination?
+    weak var controls: PDFControls?
+    private var wheelMonitor: Any?
+    private var wheelDelta: CGFloat = 0
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        stopWheelMonitor()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func stopWheelMonitor() {
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+        wheelMonitor = nil
+        wheelDelta = 0
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, wheelMonitor == nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleWheel(event) ? nil : event
+        }
+    }
+
+    private func handleWheel(_ event: NSEvent) -> Bool {
+        guard !event.modifierFlags.intersection([.control, .command]).isEmpty,
+              let window, event.window === window, let content = window.contentView,
+              let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
+                  ?? event.locationInWindow),
+              hit === self || hit.isDescendant(of: self),
+              document != nil else {
+            wheelDelta = 0
+            return false
+        }
+        guard event.momentumPhase.isEmpty else { return true }
+        let delta = event.scrollingDeltaY
+        guard delta != 0 else {
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) { wheelDelta = 0 }
+            return false
+        }
+        zoomWheel(delta: delta, precise: event.hasPreciseScrollingDeltas,
+                  reversed: event.isDirectionInvertedFromDevice,
+                  at: convert(event.locationInWindow, from: nil))
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { wheelDelta = 0 }
+        return true
+    }
+
+    func zoomWheel(delta: CGFloat, precise: Bool, reversed: Bool, at point: CGPoint) {
+        guard let controls, let page = page(for: point, nearest: true) else { return }
+        let normalized = (reversed ? -delta : delta) / (precise ? 100 : 1)
+        if wheelDelta.sign != normalized.sign { wheelDelta = 0 }
+        wheelDelta += normalized
+        let steps = wheelDelta.rounded(.towardZero)
+        guard steps != 0 else { return }
+        wheelDelta -= steps
+        let pagePoint = convert(point, to: page)
+        controls.stepZoom(steps)
+        layoutSubtreeIfNeeded()
+        if let documentView, let scrollView = documentView.enclosingScrollView {
+            let newPoint = documentView.convert(convert(pagePoint, from: page), from: self)
+            let oldPoint = documentView.convert(point, from: self)
+            let clip = scrollView.contentView
+            var bounds = clip.bounds
+            bounds.origin.x += newPoint.x - oldPoint.x
+            bounds.origin.y += newPoint.y - oldPoint.y
+            clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
 
     var documentStart: PDFDestination? {
         guard let page = document?.page(at: 0) else { return nil }
@@ -274,11 +345,11 @@ final class PDFControls {
         view.go(to: page)
     }
 
-    func zoomIn() { stepZoom(by: 1.2) }
-    func zoomOut() { stepZoom(by: 1 / 1.2) }
+    func zoomIn() { stepZoom(1) }
+    func zoomOut() { stepZoom(-1) }
 
-    private func stepZoom(by factor: CGFloat) {
-        if let view { setZoom(view.scaleFactor * factor) }
+    fileprivate func stepZoom(_ steps: CGFloat) {
+        if let view { setZoom(view.scaleFactor * pow(1.2, steps)) }
     }
 
     func setZoom(_ scale: CGFloat) {

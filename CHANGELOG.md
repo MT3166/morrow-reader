@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3 - 2026-12-23
+
+- Zoom the PDF around the pointer with Ctrl and the mouse wheel on Windows, or Control or Command and the wheel on macOS.
+
 ## 0.6.2 - 2026-12-23
 
 - The Windows installer now registers Morrow Reader as a candidate in PDF Open With and Default Apps, preserving the user's current default.
