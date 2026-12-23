@@ -7,13 +7,20 @@ on:
         description: Release version without the v prefix
         required: true
         type: string
+      runner:
+        description: Apple Silicon runner image
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
