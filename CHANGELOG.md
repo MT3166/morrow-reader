@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 - 2026-12-23
+
+- The Windows installer now registers Morrow Reader as a candidate in PDF Open With and Default Apps, preserving the user's current default.
+- The Windows File menu can register the portable reader and open its Default Apps settings page.
+
 ## 0.6.0 - 2026-12-11
 
 - Added a Windows 11 x64 reader build with PDF tabs, session recovery, navigation, search, and the macOS translation service catalog.

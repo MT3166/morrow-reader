@@ -7,7 +7,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Workspace, fileRevision, readFlags } = require('./workspace.cjs');
 const { buildApplicationMenu } = require('./application-menu.cjs');
-const { registerPDF } = require('./file-association.cjs');
+const { registerPDF, defaultAppsURL } = require('./file-association.cjs');
 const { providers, directions } = require('./providers.cjs');
 const { providerEndpoint, validateSettings } = require('./translation-requests.cjs');
 const { translateSelection } = require('./translation-service.cjs');
@@ -264,12 +264,18 @@ function rebuildMenu() {
     }
     if (name === 'registerPDF') {
       if (process.platform !== 'win32' || !app.isPackaged) {
-        void dialog.showMessageBox(window, { message: '请从免安装版添加 PDF 打开方式。' });
+        void dialog.showMessageBox(window, { message: '请从打包后的 Windows 版添加 PDF 打开方式。' });
         return;
       }
       try {
         registerPDF(process.execPath);
-        void dialog.showMessageBox(window, { message: '已添加到 PDF 打开方式。' });
+        void dialog.showMessageBox(window, {
+          message: 'Morrow Reader 已添加到 PDF 打开方式。',
+          detail: '如需设为默认应用，请在 Windows 设置中选择 .pdf，再选择 Morrow Reader。',
+          buttons: ['打开默认应用设置', '完成'], cancelId: 1,
+        }).then(({ response }) => {
+          if (response === 0) return shell.openExternal(defaultAppsURL);
+        }).catch(() => {});
       } catch {
         void dialog.showMessageBox(window, { type: 'error', message: '无法添加到 PDF 打开方式。' });
       }

@@ -89,7 +89,7 @@ npm --prefix windows start
 npm --prefix windows run package
 ```
 
-在 Windows 上运行 `start` 即可进行本地开发。`package` 生成 `dist/windows/Morrow Reader-win32-x64/`。将该目录整体带到 Windows 11 x64，运行其中的 `MorrowReader.exe`。当前为免安装预览版。在「文件」菜单选择「添加到 PDF 打开方式」，可将当前程序添加到此 Windows 用户的 PDF 打开方式列表。移动程序目录后，重新执行该操作以更新路径。
+在 Windows 上运行 `start` 即可进行本地开发。`package` 生成 `dist/windows/Morrow Reader-win32-x64/`。将该目录整体带到 Windows 11 x64，运行其中的 `MorrowReader.exe`。免安装版可通过「文件 → 添加到 PDF 打开方式」登记，移动目录后重新登记即可。安装版会自动登记。要设为默认阅读器，请在 Windows 的「设置 → 应用 → 默认应用」中选择 Morrow Reader，然后为 `.pdf` 设置默认应用。
 
 用 `MORROW_ELECTRON_ZIP_DIR` 指向本地已校验的 Electron 发布 ZIP 所在目录。可用 `MORROW_WINDOWS_OUTPUT_DIR` 指定打包输出目录。
 

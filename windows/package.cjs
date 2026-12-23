@@ -1,11 +1,12 @@
 'use strict';
 
-const { cp, mkdir, mkdtemp, rm } = require('node:fs/promises');
+const { cp, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { packager } = require('@electron/packager');
 const config = require('./package.json');
+const { installerAssociationScript } = require('./file-association.cjs');
 
 function updaterDependencies() {
   const root = path.join(__dirname, 'node_modules');
@@ -54,6 +55,8 @@ async function build() {
     if (installer) {
       const { build: buildInstaller, Platform } = require('electron-builder');
       const publisherName = process.env.MORROW_WINDOWS_PUBLISHER;
+      const include = path.join(stage, 'installer.nsh');
+      await writeFile(include, installerAssociationScript());
       await buildInstaller({
         projectDir: stage,
         targets: Platform.WINDOWS.createTarget('nsis', require('builder-util').Arch.x64),
@@ -64,11 +67,12 @@ async function build() {
           directories: { output: path.resolve(process.env.MORROW_WINDOWS_OUTPUT_DIR || path.join(project, 'dist', 'windows-installer')) },
           artifactName: 'MorrowReader-${version}-windows-${arch}-setup.${ext}',
           asar: true, npmRebuild: false,
+          files: ['**/*', '!installer.nsh'],
           extraResources: ['Reading Sample.pdf', 'MorrowReaderIcon.png'].map(file => ({ from: path.join(resources, file), to: file })),
           extraMetadata: { signedUpdates: Boolean(publisherName) },
           publish: { provider: 'github', owner: 'MT3166', repo: 'morrow-reader', channel: 'latest' },
           win: { icon: 'icon.ico', ...(publisherName ? { signtoolOptions: { publisherName }, forceCodeSigning: true } : {}) },
-          nsis: { oneClick: true, perMachine: false, deleteAppDataOnUninstall: false },
+          nsis: { include, oneClick: true, perMachine: false, deleteAppDataOnUninstall: false },
         },
       });
       return;

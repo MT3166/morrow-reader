@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildApplicationMenu } = require('../application-menu.cjs');
-const { registerPDF } = require('../file-association.cjs');
+const { registerPDF, installerAssociationScript, defaultAppsURL } = require('../file-association.cjs');
 const flatten = items => items.flatMap(item => [item, ...flatten(item.submenu || [])]);
 test('menu dispatches commands and distinguishes duplicate recent names', () => {
   const calls = [];
@@ -20,12 +20,35 @@ test('menu disables document commands and tab switching when unavailable', () =>
   const items = flatten(buildApplicationMenu({ command() {}, recent: [], canUseDocument: false, tabCount: 1, dialogOpen: true }));
   for (const label of ['关闭标签', '在 PDF 中查找…', '放大 PDF', '上一个 PDF 标签', '打开 PDF…']) assert.equal(items.find(item => item.label === label).enabled, false, label);
 });
-test('registration writes only the per-user app ProgID and OpenWith value', () => {
+test('registration makes the reader selectable in Open With and Default Apps', () => {
   const calls = [];
-  registerPDF('C:\\Portable Apps\\Morrow Reader.exe', (file, args) => calls.push([file, args]));
-  assert.equal(calls.length, 4);
-  assert.ok(calls.every(([file, args]) => file === 'reg.exe' && args[0] === 'add' && args[1].startsWith('HKCU\\Software\\Classes\\')));
-  assert.ok(calls.some(([, args]) => args.includes('"C:\\Portable Apps\\Morrow Reader.exe" "%1"')));
-  assert.ok(calls.some(([, args]) => args[1] === 'HKCU\\Software\\Classes\\.pdf\\OpenWithProgids' && args.includes('MorrowReader.PDF')));
+  registerPDF('C:\\Portable Apps\\MorrowReader.exe', (file, args) => calls.push([file, args]));
+  const writes = new Map(calls.filter(([file]) => file === 'reg.exe').map(([, args]) => [
+    args[1] + '|' + (args.includes('/v') ? args[args.indexOf('/v') + 1] : ''),
+    args.includes('/d') ? args[args.indexOf('/d') + 1] : null,
+  ]));
+  const classes = 'HKCU\\Software\\Classes\\';
+  const command = '"C:\\Portable Apps\\MorrowReader.exe" "%1"';
+  assert.equal(writes.get(classes + 'MorrowReader.PDF\\shell\\open\\command|'), command);
+  assert.equal(writes.get(classes + 'Applications\\MorrowReader.exe\\shell\\open\\command|'), command);
+  assert.ok(writes.has(classes + '.pdf\\OpenWithProgids|MorrowReader.PDF'));
+  assert.ok(writes.has(classes + 'Applications\\MorrowReader.exe\\SupportedTypes|.pdf'));
+  const capabilities = writes.get('HKCU\\Software\\RegisteredApplications|Morrow Reader');
+  assert.equal(writes.get('HKCU\\' + capabilities + '\\FileAssociations|.pdf'), 'MorrowReader.PDF');
+  assert.ok(writes.get('HKCU\\' + capabilities + '|ApplicationDescription'));
+  assert.ok([...writes.keys()].every(key => key.startsWith('HKCU\\') && !key.includes('UserChoice')));
+  assert.ok(!writes.has(classes + '.pdf|'));
+  assert.equal(defaultAppsURL, 'ms-settings:defaultapps?registeredAppUser=Morrow%20Reader');
   assert.throws(() => registerPDF('relative.exe', () => {}));
+});
+
+test('the installer registers the reader and has matching uninstall cleanup', () => {
+  const script = installerAssociationScript();
+  assert.ok(script.includes('!macro customInstall'));
+  assert.ok(script.includes('!macro customUnInstall'));
+  assert.ok(script.includes('WriteRegStr HKCU "Software\\RegisteredApplications" "Morrow Reader"'));
+  assert.ok(script.includes('DeleteRegValue HKCU "Software\\Classes\\.pdf\\OpenWithProgids" "MorrowReader.PDF"'));
+  assert.ok(script.includes('SHChangeNotify'));
+  assert.ok(script.includes('$INSTDIR\\'));
+  assert.doesNotMatch(script, /UserChoice|WriteRegStr HKCU "Software\\Classes\\\.pdf"/i);
 });

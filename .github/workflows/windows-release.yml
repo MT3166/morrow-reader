@@ -1,0 +1,87 @@
+name: Build Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the v prefix
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      MORROW_WINDOWS_OUTPUT_DIR: dist/windows-release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - name: Verify the draft and build
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+          $tag = 'v' + $env:RELEASE_VERSION
+          if ($env:GITHUB_REF_NAME -ne $tag) { throw 'Expected the matching release tag' }
+          $package = Get-Content windows/package.json -Raw | ConvertFrom-Json
+          if ($package.version -ne $env:RELEASE_VERSION) { throw 'Windows package version mismatch' }
+          $draft = gh release view $tag --json isDraft | ConvertFrom-Json
+          if (-not $draft.isDraft) { throw 'Expected an existing draft release' }
+          npm --prefix windows ci
+          npm --prefix windows test
+          npm --prefix windows run package:installer
+          npm --prefix windows run package
+      - name: Verify PDF registration on a fresh install
+        shell: pwsh
+        run: |
+          $root = 'HKCU:\Software'
+          $classes = Join-Path $root 'Classes'
+          $choice = Join-Path $root 'Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice'
+          $defaultBefore = (Get-ItemProperty -LiteralPath $choice -ErrorAction SilentlyContinue).ProgId
+          $installer = Join-Path $env:MORROW_WINDOWS_OUTPUT_DIR "MorrowReader-$env:RELEASE_VERSION-windows-x64-setup.exe"
+          $setup = Start-Process -FilePath (Resolve-Path -LiteralPath $installer).Path -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer failed ($($setup.ExitCode))" }
+          $exe = (Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs/morrow-reader-windows/MorrowReader.exe')).FullName
+          $expected = '"' + $exe + '" "%1"'
+          foreach ($key in 'MorrowReader.PDF\shell\open\command', 'Applications\MorrowReader.exe\shell\open\command') {
+            if ((Get-Item -LiteralPath (Join-Path $classes $key)).GetValue('') -ne $expected) { throw "Wrong command for $key" }
+          }
+          $openWith = Join-Path $classes '.pdf\OpenWithProgids'
+          if ((Get-Item -LiteralPath $openWith).GetValueNames() -notcontains 'MorrowReader.PDF') { throw 'Missing Open With registration' }
+          $supported = Join-Path $classes 'Applications\MorrowReader.exe\SupportedTypes'
+          if ((Get-Item -LiteralPath $supported).GetValueNames() -notcontains '.pdf') { throw 'Missing supported PDF type' }
+          $application = Get-Item -LiteralPath (Join-Path $root 'RegisteredApplications')
+          if ($application.GetValue('Morrow Reader') -ne 'Software\MorrowReader\Capabilities') { throw 'Missing Default Apps registration' }
+          $association = Get-Item -LiteralPath (Join-Path $root 'MorrowReader\Capabilities\FileAssociations')
+          if ($association.GetValue('.pdf') -ne 'MorrowReader.PDF') { throw 'Missing PDF capability' }
+          $defaultAfter = (Get-ItemProperty -LiteralPath $choice -ErrorAction SilentlyContinue).ProgId
+          if ($defaultBefore -ne $defaultAfter) { throw 'Installation changed the PDF default' }
+          Write-Output 'Verified Open With, Default Apps, and preservation of the PDF default.'
+      - name: Upload Windows downloads to the draft
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $output = (Resolve-Path -LiteralPath $env:MORROW_WINDOWS_OUTPUT_DIR).Path
+          $stem = "MorrowReader-$env:RELEASE_VERSION-windows-x64"
+          $installer = Join-Path $output "$stem-setup.exe"
+          $portable = Join-Path $output "$stem-portable.zip"
+          tar.exe -a -cf $portable -C $output 'Morrow Reader-win32-x64'
+          $entries = @(tar.exe -tf $portable)
+          if ($entries -notcontains 'Morrow Reader-win32-x64/MorrowReader.exe' -or
+              $entries -notcontains 'Morrow Reader-win32-x64/resources/app.asar') { throw 'Portable archive is incomplete' }
+          $manifest = Join-Path $output 'SHA256SUMS-windows.txt'
+          $checksums = foreach ($file in $installer, $portable) {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $file -Leaf)
+          }
+          $checksums | Set-Content -LiteralPath $manifest -Encoding ascii
+          gh release upload ('v' + $env:RELEASE_VERSION) $installer $portable $manifest
