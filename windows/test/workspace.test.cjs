@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const { Workspace } = require('../workspace.cjs');
 
 function fixture(t) {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'morrow-workspace-')));
+  const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'morrow-workspace-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = name => {
     const path = join(directory, `${name}.pdf`);

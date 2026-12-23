@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1 - 2026-12-23
+## 0.6.2 - 2026-12-23
 
 - The Windows installer now registers Morrow Reader as a candidate in PDF Open With and Default Apps, preserving the user's current default.
 - The Windows File menu can register the portable reader and open its Default Apps settings page.

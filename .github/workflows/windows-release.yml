@@ -7,6 +7,10 @@ on:
         description: Release version without the v prefix
         required: true
         type: string
+      draft_id:
+        description: GitHub release draft ID
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -17,6 +21,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_DRAFT: ${{ inputs.draft_id }}
       GH_TOKEN: ${{ github.token }}
       MORROW_WINDOWS_OUTPUT_DIR: dist/windows-release
     steps:
@@ -30,13 +35,11 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
-          $tag = 'v' + $env:RELEASE_VERSION
-          if ($env:GITHUB_REF_NAME -ne $tag) { throw 'Expected the matching release tag' }
+          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+$' -or $env:RELEASE_DRAFT -notmatch '^\d+$') { throw 'Invalid release inputs' }
           $package = Get-Content windows/package.json -Raw | ConvertFrom-Json
           if ($package.version -ne $env:RELEASE_VERSION) { throw 'Windows package version mismatch' }
-          $draft = gh release view $tag --json isDraft | ConvertFrom-Json
-          if (-not $draft.isDraft) { throw 'Expected an existing draft release' }
+          $draft = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_DRAFT" | ConvertFrom-Json
+          if (-not $draft.draft -or $draft.target_commitish -ne $env:GITHUB_SHA) { throw 'Expected a draft for this commit' }
           npm --prefix windows ci
           npm --prefix windows test
           npm --prefix windows run package:installer
@@ -84,4 +87,12 @@ jobs:
             '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $file -Leaf)
           }
           $checksums | Set-Content -LiteralPath $manifest -Encoding ascii
-          gh release upload ('v' + $env:RELEASE_VERSION) $installer $portable $manifest
+          $draft = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_DRAFT" | ConvertFrom-Json
+          if (-not $draft.draft -or $draft.target_commitish -ne $env:GITHUB_SHA) { throw 'Expected a draft for this commit' }
+          $upload = $draft.upload_url.Split('{')[0]
+          if (([Uri]$upload).Host -ne 'uploads.github.com') { throw 'Unexpected upload endpoint' }
+          foreach ($file in $installer, $portable, $manifest) {
+            $name = [Uri]::EscapeDataString((Split-Path $file -Leaf))
+            $asset = Invoke-RestMethod -Method Post -Uri "$($upload)?name=$name" -InFile $file -ContentType 'application/octet-stream' -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+            if ($asset.state -ne 'uploaded' -or $asset.size -ne (Get-Item -LiteralPath $file).Length) { throw "Incomplete upload: $name" }
+          }
