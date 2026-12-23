@@ -93,6 +93,9 @@ struct ReaderLayoutTests {
         model.controls.setZoom(PDFControls.maximumZoom)
         view.zoomWheel(delta: 1, precise: false, reversed: false, at: view.convert(pagePoint, from: page))
         #expect(abs(view.scaleFactor - PDFControls.maximumZoom) < 0.01)
+        model.controls.setZoom(PDFControls.minimumZoom)
+        view.zoomWheel(delta: -1, precise: false, reversed: false, at: view.convert(pagePoint, from: page))
+        #expect(abs(view.scaleFactor - PDFControls.minimumZoom) < 0.01)
         view.removeFromSuperview()
     }
 }

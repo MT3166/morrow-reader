@@ -354,9 +354,10 @@ final class PDFControls {
 
     func setZoom(_ scale: CGFloat) {
         guard let view, view.document != nil, scale.isFinite else { return }
-        let target = min(view.maxScaleFactor, max(view.minScaleFactor, scale))
         view.autoScales = false
-        view.scaleFactor = target
+        view.minScaleFactor = Self.minimumZoom
+        view.maxScaleFactor = Self.maximumZoom
+        view.scaleFactor = min(Self.maximumZoom, max(Self.minimumZoom, scale))
     }
 
     func fit() {
