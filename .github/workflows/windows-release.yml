@@ -23,7 +23,7 @@ jobs:
       RELEASE_VERSION: ${{ inputs.version }}
       RELEASE_DRAFT: ${{ inputs.draft_id }}
       GH_TOKEN: ${{ github.token }}
-      MORROW_WINDOWS_OUTPUT_DIR: dist/windows-release
+      MORROW_WINDOWS_OUTPUT_DIR: ${{ github.workspace }}/dist/windows-release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
