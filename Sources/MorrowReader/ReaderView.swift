@@ -160,7 +160,8 @@ struct ReaderView: View {
 
     private func preferredWidths(in width: CGFloat) -> ReaderPaneWidths {
         let session = model.immersive
-        let outline = model.isImmersive ? session.outlineWidth ?? outlineWidth : outlineWidth
+        let savedOutline = CGFloat(outlineWidth)
+        let outline = model.isImmersive ? (session.outlineWidth ?? savedOutline) : savedOutline
         let widths = ReaderPaneWidths(width: width, showsOutline: showsOutline, preferredOutline: outline,
                                       preferredTranslation: translationWidth, immersive: model.isImmersive)
         guard model.isImmersive, let translation = session.translationWidth else { return widths }
