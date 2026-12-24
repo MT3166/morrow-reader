@@ -25,7 +25,9 @@ let visiblePages = [];
 let focusedPage;
 let mirroredTop = 0;
 let pageTimer;
-let pageRequestId = 0;
+let translationRequestId = 0;
+const progressHandlers = new Map();
+api.onTranslationProgress((id, text) => progressHandlers.get(id)?.(text));
 const translatedScroll = $('translated-page-scroll');
 const pageTranslation = new PageTranslation({
   readPage: readPageText, splitText: splitPageText, translate: requestPageBlock, onUpdate: renderTranslatedPage,
@@ -229,6 +231,7 @@ function activate(tab) {
 }
 
 function closeTab(tab) {
+  if (tab.selectionRequest) api.cancelSelection(tab.selectionRequest);
   const index = tabs.indexOf(tab);
   if (index < 0) return;
   tabs.splice(index, 1);
@@ -896,6 +899,8 @@ document.addEventListener('pointerdown', event => {
 });
 
 const translationErrors = {
+  gatewayTimeout: '翻译网关超时，请缩短文本或稍后重试。', busy: '翻译服务繁忙，请稍后重试。',
+  interrupted: '翻译连接中断，译文未完成。', modelUnavailable: '模型不可用，请在服务配置中切换模型。',
   tooLong: '选区太长，请少选一些文字。', blocked: '服务拒绝了请求，可以重试或切换服务。',
   rateLimit: '服务已达请求上限，请稍后重试。', invalidResponse: '服务没有返回可用的译文。',
   authentication: '服务未通过认证。请检查密钥或更新登录会话。', timeout: '翻译请求超时，请重试。',
@@ -907,9 +912,10 @@ const translationErrors = {
 const translationKey = () => `${prefs.provider}/${prefs.direction}`;
 const errorMessage = code => translationErrors[code] ?? translationErrors.unavailable;
 
-async function requestPageBlock(provider, direction, text, signal) {
+async function requestPageBlock(provider, direction, text, signal, onProgress) {
   if (signal.aborted || !pageOptions.enabled) return { error: 'canceled' };
-  const id = ++pageRequestId;
+  const id = ++translationRequestId;
+  progressHandlers.set(id, onProgress);
   const cancel = () => api.cancelPageBlock(id);
   signal.addEventListener('abort', cancel, { once: true });
   try {
@@ -917,7 +923,7 @@ async function requestPageBlock(provider, direction, text, signal) {
     if (!signal.aborted && result?.error === 'signInRequired') showDoubaoSignInRequired();
     return result;
   }
-  finally { signal.removeEventListener('abort', cancel); }
+  finally { progressHandlers.delete(id); signal.removeEventListener('abort', cancel); }
 }
 
 function selectedPageProviders() {
@@ -986,7 +992,7 @@ function updateLayoutStatus() {
   const sheet = sheets.get(viewer.currentPageNumber);
   const status = sheet?.textStatus || sheet?.status;
   const note = $('page-layout-status');
-  const message = {
+  const message = sheet?.translationError ?? {
     empty: '本页没有可提取的文字。扫描页需要先进行 OCR。',
     unreadable: '无法提取本页文字。可以重新读取本页。',
     partial: '部分译文放不进原位置，或无法定位。可在「文字重排」中阅读。',
@@ -1105,8 +1111,10 @@ function renderTranslatedPage(result) {
     const sheet = sheets.get(item.page);
     if (!sheet) continue;
     sheet.result = item;
+    const failed = item.blocks.find(block => block.error);
+    sheet.translationError = failed ? errorMessage(failed.error) : null;
     sheet.textStatus = !item.blocks.length && item.phase === 'error' ? 'unreadable' : item.phase === 'empty' ? 'empty' : null;
-    sheet.layout?.update(item.blocks);
+    sheet.layout?.update(item.blocks.map(block => block.partial ? { ...block, translation: block.partial } : block));
     if (!sheet.article.hidden) renderArticle(sheet.article, item);
   }
   updateLayoutStatus();
@@ -1133,7 +1141,7 @@ function renderArticle(article, { phase, blocks }) {
       if (previous) previous.replaceWith(element);
       else article.append(element);
     }
-    const text = block.translation ?? (block.error ? `${errorMessage(block.error)}\n${block.text}` : block.text);
+    const text = block.error ? `${errorMessage(block.error)}\n${block.partial ?? block.text}` : block.translation ?? block.partial ?? block.text;
     element.classList.toggle('muted', block.translation === undefined);
     if (element.textContent !== text) element.textContent = text;
   }
@@ -1326,14 +1334,16 @@ function renderTranslation() {
   $('result').hidden = !text || (!status?.approved && !tab?.sampleTranslation) || !result;
   $('result-title').textContent = tab?.sampleTranslation ? '简体中文 · 示例译文'
     : prefs.direction.endsWith('Chinese') ? '简体中文' : '英语';
-  $('translation-result').textContent = result?.pending ? '正在翻译…' : result?.value ??
-    (result?.error ? errorMessage(result.error) : '');
+  const message = result?.pending ? '正在翻译…' : result?.error ? errorMessage(result.error) : '';
+  const incomplete = result?.partial && result.error && result.error !== 'interrupted' ? '译文未完成。' : '';
+  $('translation-result').textContent = result?.value ?? [result?.partial, incomplete + message].filter(Boolean).join('\n');
   $('copy').hidden = !result?.value;
   $('retry-translation').hidden = !result?.error || result.error === 'tooLong';
 }
 
 async function translate(tab) {
   if (pageOptions.enabled) return;
+  if (tab.selectionRequest) api.cancelSelection(tab.selectionRequest);
   const { provider, direction } = prefs;
   const key = translationKey();
   const request = ++tab.request;
@@ -1341,6 +1351,13 @@ async function translate(tab) {
   const text = tab.text;
   if (!text || !providerStates.get(provider)?.approved) { if (tab === active) renderTranslation(); return; }
   tab.result = { key, pending: true };
+  const id = ++translationRequestId;
+  tab.selectionRequest = id;
+  progressHandlers.set(id, partial => {
+    if (request !== tab.request || byId.get(tab.id) !== tab) return;
+    tab.result = { key, pending: true, partial };
+    if (active === tab) renderTranslation();
+  });
   if (tab === active) renderTranslation();
   let result;
   try {
@@ -1353,9 +1370,13 @@ async function translate(tab) {
       } catch { /* use the selection alone */ }
     }
     if (request !== tab.request || byId.get(tab.id) !== tab) return;
-    result = await api.translate(provider, direction, text, context);
+    result = await api.translate(provider, direction, text, context, id);
   }
   catch { result = { error: 'unavailable' }; }
+  finally {
+    progressHandlers.delete(id);
+    if (tab.selectionRequest === id) delete tab.selectionRequest;
+  }
   if (request !== tab.request || byId.get(tab.id) !== tab) return;
   if (result?.error === 'signInRequired') showDoubaoSignInRequired();
   tab.result = { key, ...result };
@@ -1461,7 +1482,7 @@ function configurationFields(id, provider) {
 const configurationHints = {
   googleBrowser: '请输入你获授权使用的 Google 网页翻译 API 密钥。',
   azureOpenAI: '填写 Azure 资源地址与部署名称。可用资源根地址或 /openai/v1。',
-  bilibili: '可填写 Index-Translate-2B、Index-Translate-9B 或默认的 Index-Translate-35B-A3B。',
+  bilibili: '留空使用默认模型 Index-Translate-35B-A3B。',
 };
 
 async function configureProvider(id = prefs.provider) {
@@ -1491,6 +1512,15 @@ async function configureProvider(id = prefs.provider) {
     input.value = saved.value[name] ?? '';
     input.autocomplete = 'off';
     input.spellcheck = false;
+    if (id === 'bilibili' && name === 'model') {
+      const list = document.createElement('datalist');
+      list.id = 'bilibili-models';
+      for (const model of ['Index-Translate-2B', 'Index-Translate-9B', 'Index-Translate-35B-A3B']) {
+        list.append(new Option(model, model));
+      }
+      input.setAttribute('list', list.id);
+      $('provider-fields').append(list);
+    }
     label.append(title, input);
     $('provider-fields').append(label);
   }

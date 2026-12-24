@@ -32,8 +32,28 @@ struct TranslationAPITests {
         let payload = try #require(request.httpBody)
         let body = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
         #expect(body["model"] as? String == "Index-Translate-35B-A3B")
+        #expect(body["stream"] as? Bool == true)
+        #expect(request.timeoutInterval == 120)
         #expect((body["messages"] as? [[String: String]])?.first?["content"]?.hasSuffix("\n\n\(text)") == true)
         #expect((body["chat_template_kwargs"] as? [String: Bool])?["enable_thinking"] == false)
+    }
+
+    @Test func bilibiliStreamingRejectsTruncationAndRemovesReasoning() throws {
+        let parser = try SharedTranslation.BilibiliStream()
+        let hidden = #"data: {"choices":[{"delta":{"content":"<think>hidden"}}]}"#
+        let visible = #"data: {"choices":[{"delta":{"content":"</think>译文"}}]}"#
+        let first = try parser.push(hidden + "\n\n")
+        #expect(first.partial == nil)
+        let preview = try parser.push(visible + "\r\n\r\n")
+        #expect(preview.partial == "译文")
+        let end = try parser.push("", final: true)
+        #expect(end.error == .interrupted)
+        #expect(end.partial == "译文")
+        let data = Data((hidden + "\n\n" + visible + "\n\ndata: [DONE]\n\n").utf8)
+        #expect(try TranslationAPI.result(from: data, status: 200, provider: .bilibili) == "译文")
+        #expect(throws: TranslationAPI.Failure.gatewayTimeout) {
+            try TranslationAPI.result(from: Data(), status: 504, provider: .bilibili)
+        }
     }
 
     @Test func readsTheTranslationFromEachProvider() throws {

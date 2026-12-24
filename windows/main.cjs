@@ -31,7 +31,7 @@ const releasesURL = 'https://github.com/MT3166/morrow-reader/releases';
 let pageMode = false;
 const pageApprovals = new Map();
 const pageRequests = new Map();
-const selectionRequests = new Set();
+const selectionRequests = new Map();
 let doubaoPartition;
 let doubaoSession;
 let doubaoLogin;
@@ -198,15 +198,28 @@ async function translateWithProvider(provider, direction, text, options) {
   return result;
 }
 
-async function translate(provider, direction, text, context) {
+function progressFor(id, signal) {
+  let last = 0;
+  return partial => {
+    if (signal.aborted || !window || window.isDestroyed() || Date.now() - last < 80) return;
+    last = Date.now();
+    window.webContents.send('reader:translationProgress', id, partial);
+  };
+}
+
+async function translate(provider, direction, text, context, id) {
+  if (!Number.isSafeInteger(id) || id < 1 || selectionRequests.has(id)) return { error: 'unavailable' };
   if (!Object.hasOwn(providers, provider) || !Object.hasOwn(directions, direction)) return { error: 'unavailable' };
   if (pageMode) return { error: 'canceled' };
   if (!workspace.state.approved.includes(provider)) return { error: 'notApproved' };
   const localContext = provider === 'caiyun' && typeof context === 'string' ? context.slice(0, 1000) : undefined;
   const controller = new AbortController();
-  selectionRequests.add(controller);
-  try { return await translateWithProvider(provider, direction, text, { context: localContext, signal: controller.signal }); }
-  finally { selectionRequests.delete(controller); }
+  selectionRequests.set(id, controller);
+  try {
+    return await translateWithProvider(provider, direction, text, {
+      context: localContext, signal: controller.signal, onProgress: progressFor(id, controller.signal),
+    });
+  } finally { selectionRequests.delete(id); }
 }
 
 async function pageProviderStatus(provider) {
@@ -225,7 +238,9 @@ async function translatePageBlock(id, provider, direction, text) {
     if (controller.signal.aborted) return { error: 'canceled' };
     if (status.error) return status;
     if (!status.approved) return { error: 'notApproved' };
-    return await translateWithProvider(provider, direction, text, { signal: controller.signal });
+    return await translateWithProvider(provider, direction, text, {
+      signal: controller.signal, onProgress: progressFor(id, controller.signal),
+    });
   }
   finally { pageRequests.delete(id); }
 }
@@ -233,7 +248,7 @@ async function translatePageBlock(id, provider, direction, text) {
 function setPageMode(enabled) {
   if (enabled === pageMode) return;
   pageMode = enabled;
-  if (pageMode) for (const controller of selectionRequests) controller.abort();
+  if (pageMode) for (const controller of selectionRequests.values()) controller.abort();
   else for (const { controller } of pageRequests.values()) controller.abort();
 }
 
@@ -367,6 +382,7 @@ function bindIPC() {
   ipcMain.on('reader:forget', fromReader(id => workspace.forget(id)));
   ipcMain.on('reader:pageMode', fromReader(enabled => setPageMode(enabled === true)));
   ipcMain.on('reader:cancelPageBlock', fromReader(id => pageRequests.get(id)?.controller.abort()));
+  ipcMain.on('reader:cancelSelection', fromReader(id => selectionRequests.get(id)?.abort()));
   ipcMain.on('reader:view', fromReader((id, view) => workspace.setView(id, view)));
   ipcMain.on('reader:preferences', fromReader(value => {
     if (!value || typeof value !== 'object') return;
@@ -406,7 +422,13 @@ function createWindow() {
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.once('ready-to-show', () => window?.show());
-  window.on('closed', () => { setPageMode(false); pageApprovals.clear(); window = null; windowLoaded = false; });
+  window.on('closed', () => {
+    for (const controller of selectionRequests.values()) controller.abort();
+    setPageMode(false);
+    pageApprovals.clear();
+    window = null;
+    windowLoaded = false;
+  });
   rebuildMenu();
   window.loadURL(entry);
 }

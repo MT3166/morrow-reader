@@ -143,7 +143,7 @@ struct ImmersivePane<Toolbar: View>: View {
                 Button("完成") { showsFullText = false }.keyboardShortcut(.cancelAction)
             }
             ScrollView {
-                Text((engine.pages[model.page] ?? []).map { $0.translation ?? $0.text }.joined(separator: "\n\n"))
+                Text((engine.pages[model.page] ?? []).map(\.readingText).joined(separator: "\n\n"))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
         }

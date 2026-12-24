@@ -33,18 +33,20 @@ final class ImmersiveEngine {
     @ObservationIgnored private var active: [TranslationProvider: Request] = [:]
     @ObservationIgnored private var focusTask: Task<Void, Never>?
     @ObservationIgnored private weak var model: ReaderModel?
-    @ObservationIgnored private let translate: @MainActor (String, TranslationProvider, TranslationSettings, TranslationDirection, DoubaoSession) async throws -> String
+    typealias Progress = @MainActor @Sendable (String) -> Void
+    @ObservationIgnored private let translate: @MainActor (String, TranslationProvider, TranslationSettings, TranslationDirection, DoubaoSession, @escaping Progress) async throws -> String
     @ObservationIgnored private let readBlocks: @MainActor (PDFPage, Int) -> [ImmersiveBlock]
 
     init() {
-        translate = { text, provider, settings, direction, session in
-            try await TranslationAPI.translate(text, using: provider, settings: settings, direction: direction, doubaoSession: session)
+        translate = { text, provider, settings, direction, session, progress in
+            try await TranslationAPI.translate(text, using: provider, settings: settings, direction: direction,
+                                               doubaoSession: session, onProgress: progress)
         }
         readBlocks = { page, limit in ImmersiveText.blocks(page: page, limit: limit) }
     }
 
     init(readBlocks: @escaping @MainActor (PDFPage, Int) -> [ImmersiveBlock],
-         translate: @escaping @MainActor (String, TranslationProvider, TranslationSettings, TranslationDirection, DoubaoSession) async throws -> String) {
+         translate: @escaping @MainActor (String, TranslationProvider, TranslationSettings, TranslationDirection, DoubaoSession, @escaping Progress) async throws -> String) {
         self.readBlocks = readBlocks
         self.translate = translate
     }
@@ -94,6 +96,7 @@ final class ImmersiveEngine {
             guard var blocks = cache[page] else { continue }
             for index in blocks.indices where blocks[index].error != nil {
                 blocks[index].error = nil
+                blocks[index].partial = nil
             }
             cache[page] = blocks
         }
@@ -179,7 +182,12 @@ final class ImmersiveEngine {
                 guard let self else { return }
                 do {
                     try Task.checkCancellation()
-                    let result = try await self.translate(text, provider, settings, direction, session)
+                    let result = try await self.translate(text, provider, settings, direction, session) { [weak self] partial in
+                        guard let self, !Task.isCancelled, let request = self.active[provider],
+                              request.id == id, !request.task.isCancelled, request.configuration == self.configuration else { return }
+                        self.cache[page]?[index].partial = partial
+                        if self.visible.contains(page) { self.publish() }
+                    }
                     self.finish(provider: provider, id: id, result: .success(result), cancelled: Task.isCancelled)
                 } catch {
                     self.finish(provider: provider, id: id, result: .failure(error), cancelled: Task.isCancelled)
@@ -194,13 +202,19 @@ final class ImmersiveEngine {
     private func finish(provider: TranslationProvider, id: UUID, result: Result<String, Error>, cancelled: Bool) {
         guard let request = active[provider], request.id == id else { return }
         active[provider] = nil
-        guard !cancelled, var blocks = cache[request.page], blocks.indices.contains(request.block) else {
+        guard request.configuration == configuration, var blocks = cache[request.page], blocks.indices.contains(request.block) else {
             pump()
             return
         }
-        switch result {
-        case .success(let text): blocks[request.block].translation = text
-        case .failure(let error): blocks[request.block].error = TranslationAPI.message(for: error, provider: provider)
+        if cancelled {
+            blocks[request.block].partial = nil
+        } else {
+            switch result {
+            case .success(let text):
+                blocks[request.block].partial = nil
+                blocks[request.block].translation = text
+            case .failure(let error): blocks[request.block].error = TranslationAPI.message(for: error, provider: provider)
+            }
         }
         cache[request.page] = blocks
         pump()
@@ -233,7 +247,8 @@ final class ImmersiveEngine {
         }
         let done = blocks.filter { $0.translation != nil || $0.error != nil }.count
         if blocks.isEmpty { progress = "本页没有可翻译的文字" }
-        else if done == blocks.count { progress = hasFailures ? "部分内容翻译失败" : "" }
+        else if hasFailures { progress = pages.values.joined().compactMap(\.error).first ?? "部分内容翻译失败" }
+        else if done == blocks.count { progress = "" }
         else { progress = "翻译中 \(done) / \(blocks.count)" }
     }
 }

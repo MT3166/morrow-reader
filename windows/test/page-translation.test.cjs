@@ -9,8 +9,8 @@ function fixture() {
   const controller = new PageTranslation({
     readPage: async (document, page) => document.pages[page] || [],
     splitText: blocks => blocks,
-    translate: (provider, direction, text, signal) => new Promise(resolve => {
-      calls.push({ provider, text, signal, resolve });
+    translate: (provider, direction, text, signal, progress) => new Promise(resolve => {
+      calls.push({ provider, text, signal, progress, resolve });
     }),
     onUpdate: status => updates.push(status),
   });
@@ -34,6 +34,30 @@ test('translates both visible pages, reuses work across a boundary and skips off
   assert.equal(updates.at(-1).blocks[0].translation, 'TWO');
   assert.equal(updates.at(-1).neighbors[0].blocks[0].translation, 'ONE');
   assert.equal(calls.length, 2);
+});
+
+test('partial translations remain unfinished and canceled updates cannot replace a new page', async () => {
+  const { controller, calls, updates } = fixture();
+  const document = { numPages: 2, pages: { 1: [{ text: 'one' }], 2: [{ text: 'two' }] } };
+  controller.focus(options(document, 1));
+  await tick();
+  calls[0].progress('部分');
+  assert.equal(updates.at(-1).blocks[0].partial, '部分');
+  assert.equal(updates.at(-1).done, 0);
+  controller.focus(options(document, 2));
+  await tick();
+  calls[0].progress('旧页');
+  calls[0].resolve({ value: '旧页' });
+  calls[1].resolve({ error: 'interrupted', partial: '新页' });
+  await tick();
+  assert.equal(updates.at(-1).phase, 'error');
+  assert.equal(updates.at(-1).blocks[0].partial, '新页');
+  controller.retry();
+  await tick();
+  calls[2].resolve({ value: '完整' });
+  await tick();
+  assert.equal(updates.at(-1).blocks[0].translation, '完整');
+  assert.equal(updates.at(-1).blocks[0].partial, undefined);
 });
 
 test('limits concurrency per provider and preserves block order', async () => {

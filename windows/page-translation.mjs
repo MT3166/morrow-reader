@@ -116,14 +116,20 @@ export class PageTranslation {
     this.active.set(provider.id, request);
     const work = Promise.resolve().then(() => {
       if (controller.signal.aborted) return null;
-      return this.translate(provider.id, entry.options.direction, block.text, controller.signal);
+      return this.translate(provider.id, entry.options.direction, block.text, controller.signal, partial => {
+        if (controller.signal.aborted || this.active.get(provider.id) !== request) return;
+        block.partial = partial;
+        if (this.visible.includes(entry)) this.emit(this.current);
+      });
     });
     work.then(result => {
       if (controller.signal.aborted) return;
+      delete block.partial;
       if (result && typeof result.value === 'string') {
         block.translation = result.value;
         block.state = 'done';
       } else {
+        if (result?.partial) block.partial = result.partial;
         block.error = typeof result?.error === 'string' ? result.error : 'Translation failed';
         block.state = 'error';
       }
@@ -179,6 +185,7 @@ export class PageTranslation {
   }
 
   cancelRequest(request) {
+    delete request.block.partial;
     request.block.state = 'pending';
     request.controller.abort();
   }
@@ -190,6 +197,7 @@ export class PageTranslation {
       for (const block of entry.blocks || []) {
         if (block.state === 'error' && entry.options.providers.length) {
           delete block.error;
+          delete block.partial;
           block.state = 'pending';
         }
       }

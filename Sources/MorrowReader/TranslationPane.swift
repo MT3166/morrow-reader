@@ -269,6 +269,9 @@ struct TranslationPane: View {
 
     @ViewBuilder
     private var translationContent: some View {
+        if let partial = model.partialTranslation {
+            Text(partial).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
+        }
         switch model.translation {
         case .idle:
             if !model.isTranslationEnabled { enableProvider }
@@ -290,6 +293,7 @@ struct TranslationPane: View {
                 if !model.isTranslationEnabled { enableProvider }
             }
         case let .failed(message):
+            if model.partialTranslation != nil { Text("译文未完成").font(.caption) }
             if model.translationProvider.requiresSignIn && !model.isTranslationConfigured {
                 enableProvider
             } else {

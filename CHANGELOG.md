@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 - 2026-12-24
+
+- Stream Bilibili Index-Translate results for selections and immersive reading on Windows and macOS. Interrupted translations retain their partial text for review and retry.
+- Split long inputs at sentence boundaries, retry transient gateway errors once and allow up to 120 seconds per Bilibili request.
+- Choose the 2B, 9B or 35B-A3B model in translation settings. Existing custom model names remain supported.
+
 ## 0.7.0 - 2026-12-24
 
 - Read the PDF and its translation side by side on macOS and Windows. Immersive mode opens with equal panes, hides the sidebar and translation settings, and synchronizes scrolling and keyboard navigation across pages.

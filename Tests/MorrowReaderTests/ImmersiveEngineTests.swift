@@ -14,6 +14,29 @@ func waitForReadingState(_ ready: () -> Bool) async throws {
 
 @MainActor
 struct ImmersiveEngineTests {
+    @Test func interruptedPreviewStaysIncompleteAndCanBeRetried() async throws {
+        let model = ReaderModel()
+        model.openSample()
+        var attempts = 0
+        let engine = ImmersiveEngine(readBlocks: { _, _ in
+            [ImmersiveBlock(id: 0, text: "source", bounds: nil)]
+        }, translate: { _, _, _, _, _, progress in
+            attempts += 1
+            if attempts == 1 {
+                progress("部分")
+                throw TranslationAPI.Failure.interrupted
+            }
+            return "完整译文"
+        })
+        engine.focus(model: model, visible: [0], providers: [.bilibili], prefetch: false)
+        try await waitForReadingState { engine.hasFailures }
+        #expect(engine.pages[0]?.first?.partial == "部分")
+        #expect(engine.pages[0]?.first?.translation == nil)
+        engine.retry()
+        try await waitForReadingState { engine.pages[0]?.first?.translation == "完整译文" }
+        #expect(engine.pages[0]?.first?.partial == nil)
+    }
+
     @Test func retryKeepsSuccessfulBlocksAndRetriesFailures() async throws {
         let model = ReaderModel()
         model.openSample()
@@ -21,7 +44,7 @@ struct ImmersiveEngineTests {
         let engine = ImmersiveEngine(readBlocks: { _, _ in
             [ImmersiveBlock(id: 0, text: "first", bounds: nil),
              ImmersiveBlock(id: 1, text: "second", bounds: nil)]
-        }, translate: { text, _, _, _, _ in
+        }, translate: { text, _, _, _, _, _ in
             attempts[text, default: 0] += 1
             if text == "second" && attempts[text] == 1 { throw TranslationAPI.Failure.unavailable }
             return "translated \(text)"
@@ -44,7 +67,7 @@ struct ImmersiveEngineTests {
         var continuations: [CheckedContinuation<String, Never>] = []
         let engine = ImmersiveEngine(readBlocks: { _, _ in
             [ImmersiveBlock(id: 0, text: "first", bounds: nil)]
-        }, translate: { _, _, _, _, _ in
+        }, translate: { _, _, _, _, _, _ in
             await withCheckedContinuation { continuations.append($0) }
         })
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
@@ -72,7 +95,7 @@ struct ImmersiveEngineTests {
         let engine = ImmersiveEngine(readBlocks: { page, _ in
             let index = model.document!.index(for: page)
             return [ImmersiveBlock(id: 0, text: "page \(index)", bounds: nil)]
-        }, translate: { text, _, _, _, _ in
+        }, translate: { text, _, _, _, _, _ in
             sent.append(text)
             return await withCheckedContinuation { continuations.append($0) }
         })
@@ -99,7 +122,7 @@ struct ImmersiveEngineTests {
         let engine = ImmersiveEngine(readBlocks: { page, _ in
             let index = model.document!.index(for: page)
             return [ImmersiveBlock(id: 0, text: "page \(index)", bounds: nil)]
-        }, translate: { text, provider, _, _, _ in
+        }, translate: { text, provider, _, _, _, _ in
             await withCheckedContinuation { calls.append((text, provider, $0)) }
         })
         engine.focus(model: model, visible: [0], providers: [.google, .bing], prefetch: true)
@@ -122,7 +145,7 @@ struct ImmersiveEngineTests {
         var settingsSeen: [TranslationSettings] = []
         let engine = ImmersiveEngine(readBlocks: { _, _ in
             [ImmersiveBlock(id: 0, text: "source", bounds: nil)]
-        }, translate: { _, _, settings, _, _ in
+        }, translate: { _, _, settings, _, _, _ in
             settingsSeen.append(settings)
             return settings.endpoint.isEmpty ? "first" : "second"
         })
@@ -144,7 +167,7 @@ struct ImmersiveEngineTests {
         let engine = ImmersiveEngine(readBlocks: { page, _ in
             let index = model.document!.index(for: page)
             return [ImmersiveBlock(id: 0, text: "page \(index)", bounds: nil)]
-        }, translate: { text, _, _, _, _ in
+        }, translate: { text, _, _, _, _, _ in
             await withCheckedContinuation { calls.append((text, $0)) }
         })
         engine.focus(model: model, visible: [0, 1], providers: [.google, .bing], prefetch: false)
@@ -166,7 +189,7 @@ struct ImmersiveEngineTests {
         let engine = ImmersiveEngine(readBlocks: { _, limit in
             limitSeen = limit
             return []
-        }, translate: { _, _, _, _, _ in "unused" })
+        }, translate: { _, _, _, _, _, _ in "unused" })
         engine.focus(model: model, visible: [0], providers: [.baidu, .niuTrans], prefetch: false)
         try await waitForReadingState { limitSeen > 0 }
         #expect(limitSeen == 1_666)

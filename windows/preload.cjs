@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('reader', {
   openDoubaoLogin: invoke('openDoubaoLogin'), onDoubaoSessionChanged: callback => ipcRenderer.on('reader:doubaoSessionChanged', () => callback()),
   pageMode: send('pageMode'), pageProviderStatus: invoke('pageProviderStatus'), approvePage: invoke('approvePage'),
   translatePageBlock: invoke('translatePageBlock'), cancelPageBlock: send('cancelPageBlock'),
+  cancelSelection: send('cancelSelection'),
+  onTranslationProgress: callback => ipcRenderer.on('reader:translationProgress', (_event, id, text) => callback(id, text)),
   menuState: send('menuState'), tabContextMenu: send('tabContextMenu'),
   onCommand: callback => ipcRenderer.on('reader:command', (_event, name, value) => callback(name, value)),
   ready: send('ready'), flush: send('flush'), onFiles: callback => ipcRenderer.on('reader:files', (_event, result) => callback(result)),

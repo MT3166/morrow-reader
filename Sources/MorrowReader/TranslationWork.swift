@@ -15,7 +15,10 @@ struct TranslationWork: ViewModifier {
                     ? model.document?.page(at: request.selection.page)?.string?.prefix(1_000) : nil
                 let text = try await TranslationAPI.translate(request.selection.text, using: request.provider,
                                                               settings: request.settings, direction: request.direction,
-                                                              context: context.map(String.init), doubaoSession: model.doubaoSession)
+                                                              context: context.map(String.init), doubaoSession: model.doubaoSession) { [model, id = request.id] partial in
+                    guard !Task.isCancelled else { return }
+                    model.preview(partial, for: id)
+                }
                 try Task.checkCancellation()
                 model.resolve(text, for: request.id)
             } catch {

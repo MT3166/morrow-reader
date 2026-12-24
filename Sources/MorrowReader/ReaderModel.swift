@@ -89,6 +89,7 @@ final class ReaderModel {
     private(set) var selection: ReaderSelection?
     private(set) var request: TranslationRequest?
     private(set) var translation: TranslationState = .idle
+    private(set) var partialTranslation: String?
     private(set) var translationProvider: TranslationProvider
     private(set) var approvedProviders: Set<TranslationProvider>
     private(set) var translationSettings: TranslationSettings
@@ -352,6 +353,7 @@ final class ReaderModel {
     }
 
     func retryTranslation() {
+        partialTranslation = nil
         if translationProvider.requiresSignIn { doubaoTranslationRevision = doubaoSession.revision }
         guard isTranslationEnabled, let selection else {
             request = nil
@@ -363,8 +365,14 @@ final class ReaderModel {
         translation = .loading
     }
 
+    func preview(_ text: String, for id: TranslationRequest.ID) {
+        guard request?.id == id, translation == .loading, !isImmersive else { return }
+        partialTranslation = text
+    }
+
     func resolve(_ text: String, for id: TranslationRequest.ID) {
         guard request?.id == id else { return }
+        partialTranslation = nil
         translation = .translated(text)
     }
 

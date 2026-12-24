@@ -29,8 +29,8 @@ test('Bilibili uses its configured model, role, language prompt and request opti
   assert.equal(bilibili.headers.Authorization, undefined);
   assert.deepEqual(JSON.parse(bilibili.body), {
     model: 'Index-Translate-35B-A3B',
-    messages: [{ role: 'user', content: '请将以下简体中文文本翻译为英语，保留术语和原有格式，仅输出译文。\n\n书' }],
-    stream: false, temperature: 0, max_tokens: 4096, chat_template_kwargs: { enable_thinking: false },
+    messages: [{ role: 'user', content: '请将以下简体中文文本翻译为英语，直接输出翻译结果，不要进行任何解释。\n\n书' }],
+    stream: true, temperature: 0, max_tokens: 4096, chat_template_kwargs: { enable_thinking: false },
   });
   const configured = request('bilibili', '书', 'zh', 'en', { model: 'Index-Translate-2B', secret: 'local-test' });
   assert.equal(configured.headers.Authorization, 'Bearer local-test');

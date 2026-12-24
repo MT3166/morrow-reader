@@ -60,7 +60,8 @@ enum SharedTranslation {
                         source: String, direction: TranslationDirection) throws -> URLRequest {
         let descriptor: Request = try call("request", arguments: [provider.rawValue, text, source, direction.target.rawValue,
                                                                   ["model": settings.model, "secret": settings.secret]])
-        var request = URLRequest(url: descriptor.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40)
+        var request = URLRequest(url: descriptor.url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: provider == .bilibili ? 120 : 40)
         request.httpMethod = descriptor.method
         request.httpBody = Data(descriptor.body.utf8)
         for (name, value) in descriptor.headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -70,5 +71,30 @@ enum SharedTranslation {
     static func text(from data: Data, provider: TranslationProvider) throws -> String {
         guard let text = String(data: data, encoding: .utf8) else { throw TranslationAPI.Failure.invalidResponse }
         return try call("parse", arguments: [provider.rawValue, text])
+    }
+
+    static func splitBilibili(_ text: String, limit: Int = 800) throws -> [String] {
+        try call("splitBilibili", arguments: [text, limit])
+    }
+
+    final class BilibiliStream {
+        struct Update: Decodable {
+            let value: String?
+            let partial: String?
+            let error: TranslationAPI.Failure?
+        }
+
+        private let parser: JSValue
+
+        init() throws {
+            guard let parser = SharedTranslation.context()?.evaluateScript("translationCore.bilibiliStream()") else {
+                throw TranslationAPI.Failure.unavailable
+            }
+            self.parser = parser
+        }
+
+        func push(_ text: String, final: Bool = false) throws -> Update {
+            try SharedTranslation.decode(parser.invokeMethod("push", withArguments: [text, final]))
+        }
     }
 }

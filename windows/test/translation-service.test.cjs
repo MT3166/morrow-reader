@@ -4,6 +4,61 @@ const assert = require('node:assert/strict');
 const { parseResponse, detectedLanguage } = require('../translation-responses.cjs');
 const { translateSelection } = require('../translation-service.cjs');
 
+const event = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n';
+const done = 'data: [DONE]\n\n';
+const bilibili = (fetcher, onProgress, text = 'Hello') =>
+  translateSelection('bilibili', 'automaticToChinese', text, {}, { fetcher, onProgress });
+
+test('Index-Translate streams fragmented UTF-8, hides thinking and accepts ordinary JSON', async () => {
+  const updates = [];
+  const data = Buffer.from(': ping\n\n' + event('<thi') + event('nk>hidden</think>你') + event('好') + done);
+  const result = await bilibili(async () => new Response(new ReadableStream({ start(controller) {
+    for (const byte of data) controller.enqueue(Uint8Array.of(byte));
+    controller.close();
+  } })), text => updates.push(text));
+  assert.deepEqual(result, { value: '你好' });
+  assert.equal(updates[0], '你');
+  assert.ok(updates.every(value => '你好'.startsWith(value)));
+  const json = { choices: [{ message: { content: '<think>hidden</think>译文' } }] };
+  assert.deepEqual(await bilibili(async () => Response.json(json)), { value: '译文' });
+});
+
+test('Index-Translate keeps partial output on interruption and never retries rate limits', async () => {
+  assert.deepEqual(await bilibili(async () => new Response(event('部分'))), { error: 'interrupted', partial: '部分' });
+  let count = 0;
+  assert.deepEqual(await bilibili(async () => { count++; return new Response('', { status: 429 }); }), { error: 'rateLimit' });
+  assert.equal(count, 1);
+  assert.deepEqual(await bilibili(async () => new Response('data: {"choices":[{"finish_reason":"length"}]}\n\n' + done)), { error: 'tooLong' });
+});
+
+test('Index-Translate splits long input and halves a timed out piece only once', async () => {
+  const inputs = [];
+  const text = 'A sentence. '.repeat(100).trim();
+  const result = await bilibili(async (_, options) => {
+    inputs.push(JSON.parse(options.body).messages[0].content.split('\n\n').at(-1));
+    if (inputs.length === 1) return new Response('', { status: 504 });
+    return new Response(event('译') + done);
+  }, undefined, text);
+  assert.ok(inputs[0].length <= 800 && inputs[1].length < inputs[0].length);
+  assert.equal(inputs.slice(1).join(' ').replace(/\s+/g, ' '), text);
+  assert.equal(result.value.replace(/\s/g, ''), '译'.repeat(inputs.length - 1));
+});
+
+test('Index-Translate retries busy services once, respects cancellation and reports unavailable models', async () => {
+  let count = 0;
+  const busy = async () => new Response('', { status: ++count === 1 ? 502 : 503 });
+  assert.deepEqual(await bilibili(busy), { error: 'busy' });
+  assert.equal(count, 2);
+  const controller = new AbortController();
+  const result = translateSelection('bilibili', 'automaticToChinese', 'sample', {}, {
+    fetcher: busy, signal: controller.signal, onProgress: () => assert.fail('unexpected progress'),
+  });
+  controller.abort();
+  assert.deepEqual(await result, { error: 'canceled' });
+  assert.equal(count, 3);
+  assert.deepEqual(await bilibili(async () => Response.json({ error: { code: 'model_not_found' } })), { error: 'modelUnavailable' });
+});
+
 test('aborts an active translation and sends no request when already canceled', async () => {
   const controller = new AbortController();
   let calls = 0;

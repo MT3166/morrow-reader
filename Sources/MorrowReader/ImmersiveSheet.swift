@@ -7,8 +7,16 @@ struct ImmersiveBlock: Identifiable, Equatable {
     let text: String
     let bounds: CGRect?
     var translation: String? = nil
+    var partial: String? = nil
     var error: String? = nil
     var lineBounds: [CGRect] = []
+
+    var visibleTranslation: String? { translation ?? partial }
+    var readingText: String {
+        let content = visibleTranslation ?? text
+        if let error { return error + "\n" + content }
+        return content
+    }
 }
 
 @MainActor
@@ -144,7 +152,7 @@ final class ImmersiveSheetView: NSView {
 
     private func drawTranslations(in box: CGRect, context: CGContext) {
         var omitted = false
-        guard blocks.contains(where: { $0.translation?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }) else { return }
+        guard blocks.contains(where: { $0.visibleTranslation != nil }) else { return }
         if !sampledPage, let page {
             if page.rotation % 360 == 0 && box.origin == .zero {
                 sample = backgroundSample(page: page, box: box)
@@ -152,7 +160,7 @@ final class ImmersiveSheetView: NSView {
             sampledPage = true
         }
         for block in blocks {
-            guard let translation = block.translation?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let translation = block.visibleTranslation?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !translation.isEmpty else { continue }
             guard let rect = block.bounds, !rect.isEmpty, box.contains(rect), !block.lineBounds.isEmpty,
                   let bitmap = sample, let fitted = fittedText(translation, in: rect) else {
@@ -233,12 +241,7 @@ final class ImmersiveSheetView: NSView {
         let style = NSMutableParagraphStyle()
         style.paragraphSpacing = 12
         style.lineSpacing = 4
-        let content = blocks.map { block in
-            if let translation = block.translation, !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return translation
-            }
-            return block.text
-        }.joined(separator: "\n\n")
+        let content = blocks.map(\.readingText).joined(separator: "\n\n")
         let value = NSAttributedString(string: content, attributes: [
             .font: NSFont.systemFont(ofSize: 14),
             .foregroundColor: NSColor.textColor,

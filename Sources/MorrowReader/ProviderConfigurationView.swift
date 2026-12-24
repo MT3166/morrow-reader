@@ -22,7 +22,17 @@ struct ProviderConfigurationView: View {
                               prompt: Text(provider.details.endpoint.isEmpty ? "https://…" : provider.details.endpoint))
                         .autocorrectionDisabled()
                 }
-                if provider.usesModel {
+                if provider == .bilibili {
+                    HStack {
+                        TextField("模型", text: draft.projectedValue.model, prompt: Text(provider.details.model))
+                        Menu("选择模型") {
+                            ForEach(["Index-Translate-2B", "Index-Translate-9B", "Index-Translate-35B-A3B"], id: \.self) { name in
+                                Button(name) { draft.wrappedValue.model = name }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                } else if provider.usesModel {
                     TextField(provider == .azureOpenAI ? "部署名称" : "模型", text: draft.projectedValue.model,
                               prompt: Text(provider.details.model))
                         .autocorrectionDisabled()
@@ -77,7 +87,7 @@ struct ProviderConfigurationView: View {
         case .googleBrowser: "请输入你获授权使用的 Google 网页翻译 API 密钥。"
         case .azureOpenAI: "填写 Azure 资源地址与部署名称。可用资源根地址或 /openai/v1。"
         case .deepLX, .transmart, .hyMT: "填写你使用的服务地址。HTTPS 地址和本机 HTTP 地址均可。"
-        case .bilibili: "可填写 Index-Translate-2B、Index-Translate-9B 或默认的 Index-Translate-35B-A3B。"
+        case .bilibili: "留空使用默认模型 Index-Translate-35B-A3B。"
         default: nil
         }
     }
