@@ -1,5 +1,13 @@
 # Release builds
 
+## AtomGit update mirror
+
+After publishing a stable GitHub release, mirror the same files to [AtomGit](https://atomgit.com/MT3166/morrow-reader/releases). The update repository contains downloads and release notes. The source and build workflows live on GitHub.
+
+Use Python 3.11 or later and an authenticated GitHub CLI. Supply an AtomGit release-write token through the publishing process's `ATOMGIT_TOKEN` environment variable. Run `python scripts/sync-atomgit.py v0.7.1` with the current stable tag. Keep the token out of the application and repository.
+
+The script compares SHA-256 digests, resumes incomplete prereleases and promotes the release only after all downloads match GitHub. If an existing asset differs, it stops. Verify the public [latest release API](https://api.atomgit.com/api/v5/repos/MT3166/morrow-reader/releases/latest?type=latest) after publishing. Clients use this endpoint first, so a missing mirror sync delays update notifications.
+
 ## macOS
 
 The GitHub release provides:

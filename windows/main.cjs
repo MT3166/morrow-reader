@@ -11,7 +11,7 @@ const { registerPDF, defaultAppsURL } = require('./file-association.cjs');
 const { providers, directions } = require('./providers.cjs');
 const { providerEndpoint, validateSettings } = require('./translation-requests.cjs');
 const { translateSelection } = require('./translation-service.cjs');
-const { createUpdates } = require('./updates.cjs');
+const { createUpdates, releasesURL, githubURL } = require('./updates.cjs');
 const { signInURL, canNavigate, isSessionCookie, createDoubaoSession } = require('./doubao-session.cjs');
 
 const entry = 'morrow://reader/index.html';
@@ -27,7 +27,6 @@ let pendingFiles = process.argv.slice(1);
 let menuState = { canUseDocument: false, tabCount: 0, dialogOpen: false };
 let updates;
 let updateReady = false;
-const releasesURL = 'https://github.com/MT3166/morrow-reader/releases';
 let pageMode = false;
 const pageApprovals = new Map();
 const pageRequests = new Map();
@@ -272,6 +271,7 @@ function rebuildMenu() {
     if (name === 'checkUpdate') { void updates.check({ manual: true }); return; }
     if (name === 'installUpdate') { updates.install(); return; }
     if (name === 'updateReleases') { void shell.openExternal(releasesURL).catch(() => {}); return; }
+    if (name === 'githubReleases') { void shell.openExternal(githubURL).catch(() => {}); return; }
     if (name === 'toggleMaximize') {
       if (window.isMaximized()) window.unmaximize();
       else window.maximize();
@@ -306,10 +306,20 @@ function startUpdates() {
   const signedUpdates = installed && require('./package.json').signedUpdates === true;
   const engine = signedUpdates ? require('electron-updater').autoUpdater : null;
   updates = createUpdates(engine, {
+    current: app.getVersion(), installed,
+    async offer({ version, url }) {
+      if (!window || window.isDestroyed()) return;
+      const source = url.startsWith(releasesURL) ? 'AtomGit' : 'GitHub';
+      const { response } = await dialog.showMessageBox(window, {
+        message: `发现新版本 ${version}`, detail: `当前版本 ${app.getVersion()}，将通过浏览器下载${installed ? '安装包' : '便携版'}。`,
+        buttons: [`从 ${source} 下载`, '暂不更新', 'GitHub 发布页'], cancelId: 1,
+      });
+      if (response === 0 || response === 2) await shell.openExternal(response === 0 ? url : githubURL);
+    },
     notify: message => { if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { message }); },
     changed: state => { updateReady = state.ready; rebuildMenu(); },
   });
-  if (!engine) return;
+  if (process.platform !== 'win32' || !app.isPackaged) return;
   setTimeout(() => void updates.check(), 15_000).unref();
   setInterval(() => void updates.check(), 6 * 60 * 60 * 1000).unref();
 }

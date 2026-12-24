@@ -43,7 +43,8 @@ function buildApplicationMenu({ command, recent = [], canUseDocument = false, ta
     { label: '帮助', submenu: [
       action('检查更新…', 'checkUpdate', available),
       { ...action('立即重启并更新', 'installUpdate', available), visible: updateReady },
-      action('发布页面', 'updateReleases', available),
+      action('发布页面（AtomGit）', 'updateReleases', available),
+      action('GitHub 备用下载', 'githubReleases', available),
     ] },
   ];
 }

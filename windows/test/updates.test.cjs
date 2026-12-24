@@ -3,7 +3,73 @@
 const { EventEmitter } = require('node:events');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createUpdates } = require('../updates.cjs');
+const { createUpdates, latestRelease } = require('../updates.cjs');
+
+function release(version, suffix = 'setup.exe') {
+  return { tag_name: 'v' + version, prerelease: false,
+    assets: [{ name: `MorrowReader-${version}-windows-x64-${suffix}`, browser_download_url: 'https://invalid.example/' }] };
+}
+
+test('checks AtomGit first and builds a trusted installer URL from a stable version', async () => {
+  const calls = [];
+  const result = await latestRelease('0.7.9', 'setup.exe', async url => {
+    calls.push(url);
+    return Response.json(release('0.7.10'));
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0]).hostname, 'api.atomgit.com');
+  assert.equal(result.url, 'https://atomgit.com/MT3166/morrow-reader/releases/download/v0.7.10/MorrowReader-0.7.10-windows-x64-setup.exe');
+  assert.equal(result.newer, true);
+});
+
+test('unreachable, incomplete or preview releases fall back to GitHub and never downgrade', async () => {
+  for (const data of [null, { ...release('0.9.0'), prerelease: true }, release('0.9.0-beta'), release('0.9.0')]) {
+    const result = await latestRelease('0.8.0', 'portable.zip', async url => {
+      if (new URL(url).hostname === 'api.github.com') return Response.json(release('0.7.1', 'portable.zip'));
+      if (!data) throw Error('offline');
+      return Response.json(data);
+    });
+    assert.equal(result.newer, false);
+    assert.equal(new URL(result.url).hostname, 'github.com');
+  }
+});
+
+test('unsigned builds offer a newer download once per session and allow another manual check', async () => {
+  const offered = [];
+  const updates = createUpdates(null, {
+    current: '0.7.0', installed: false, fetcher: async () => Response.json(release('0.7.1', 'portable.zip')),
+    offer: item => offered.push(item.url), notify: assert.fail,
+  });
+  await updates.check();
+  await updates.check();
+  assert.equal(offered.length, 1);
+  await updates.check({ manual: true });
+  assert.equal(offered.length, 2);
+  assert.match(offered[0], /windows-x64-portable.zip$/);
+  assert.equal(updates.install(), false);
+});
+
+test('an unsigned release cannot enter the signed auto-install path', async () => {
+  const { engine, checks } = fixture();
+  const offered = [];
+  let signed = false;
+  let feed;
+  engine.setFeedURL = config => { feed = config.url; };
+  const updates = createUpdates(engine, { current: '0.7.0', notify: assert.fail, offer: item => offered.push(item),
+    fetcher: async () => {
+      const data = release('0.7.1');
+      if (signed) data.assets.push({ name: 'latest.yml' });
+      return Response.json(data);
+    },
+  });
+  await updates.check();
+  assert.equal(checks(), 0);
+  assert.equal(offered.length, 1);
+  signed = true;
+  await updates.check();
+  assert.equal(checks(), 1);
+  assert.equal(feed, 'https://atomgit.com/MT3166/morrow-reader/releases/download/v0.7.1/');
+});
 
 function fixture(outcome = 'none') {
   const engine = new EventEmitter();

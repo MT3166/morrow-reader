@@ -31,6 +31,13 @@ struct MorrowReaderApp: App {
         .defaultSize(width: 1240, height: 780)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("检查更新…") { delegate.updates.check() }
+            }
+            CommandGroup(after: .help) {
+                Link("发布页面（AtomGit）", destination: ReleaseUpdates.Source.atomgit.releases)
+                Link("GitHub 备用下载", destination: ReleaseUpdates.Source.github.releases)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("打开 PDF…", action: openPDFs).keyboardShortcut("o")
                 Menu("最近打开") {
@@ -104,6 +111,7 @@ struct MorrowReaderApp: App {
 
 @MainActor
 final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
+    let updates = ReleaseUpdates()
     let workspace: ReaderWorkspace
     private var titlebarMonitor: WindowTitlebarMonitor?
 
@@ -119,6 +127,7 @@ final class ReaderAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        updates.start()
         titlebarMonitor = WindowTitlebarMonitor()
         DoubaoSession.shared.observeCookies()
     }

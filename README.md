@@ -22,9 +22,15 @@ Morrow Reader 是开源软件，采用 [MIT License](LICENSE)。
 
 整页翻译与划词翻译分别授权。每次启动应用后，所选服务都需要单独获得整页授权。选择并发服务后，两家服务可以并行翻译不同段落。启用「预翻译下一页」后，空闲服务可提前处理当前页的下一页。译文只缓存在本次运行的内存中。
 
+## 下载与更新
+
+优先从 [AtomGit 国内更新站](https://atomgit.com/MT3166/morrow-reader/releases) 下载，也可使用 [GitHub Releases](https://github.com/MT3166/morrow-reader/releases)。Windows 11 x64 选择 setup.exe 或 portable.zip，Apple Silicon Mac 选择 DMG 或 macOS ZIP。SHA256SUMS.txt 提供四个文件的校验值。
+
+包含更新检查功能的版本会在启动 15 秒后及每 6 小时检查一次。先查 AtomGit，连接失败、版本信息无效或缺少对应安装包时再查 GitHub。可随时在 Windows 的「帮助」或 macOS 的应用菜单中选择「检查更新」。两端的「帮助」菜单均提供备用下载入口。v0.7.1 及更早的版本需先手动下载一次包含新更新器的版本。
+
 ## macOS
 
-从 [GitHub Releases](https://github.com/MT3166/morrow-reader/releases) 下载 DMG，打开后把 Morrow Reader 拖到「应用程序」文件夹。当前下载面向 Apple Silicon 和 macOS 15 或更新版本。
+打开 DMG，把 Morrow Reader 拖到「应用程序」文件夹。当前下载面向 Apple Silicon 和 macOS 15 或更新版本。
 
 当前安装包使用本机临时签名，尚未经过 Apple 公证。首次打开时，macOS 可能提示无法验证开发者。请在「系统设置 → 隐私与安全性」中选择「仍要打开」。下载说明见 [macOS builds](docs/RELEASES.md)。
 
@@ -103,7 +109,7 @@ npm --prefix windows run package
 
 用 `MORROW_ELECTRON_ZIP_DIR` 指向本地已校验的 Electron 发布 ZIP 所在目录。可用 `MORROW_WINDOWS_OUTPUT_DIR` 指定打包输出目录。
 
-用 `npm --prefix windows run package:installer` 生成 Windows 安装程序。正式签名的安装版会在启动后和运行期间检查 GitHub 更新，下载后在退出时安装。「帮助」菜单提供「检查更新」和「立即重启并更新」。免安装版可以从「帮助 → 发布页面」手动下载新版。发布文件与签名配置见 [发布说明](docs/RELEASES.md)。
+用 `npm --prefix windows run package:installer` 生成 Windows 安装程序。未签名的安装版和便携版在用户确认后打开浏览器下载。已签名的安装版可从带更新元数据的版本后台下载并验证签名，在退出时安装。发布文件与签名配置见 [发布说明](docs/RELEASES.md)。
 
 ## 隐私
 

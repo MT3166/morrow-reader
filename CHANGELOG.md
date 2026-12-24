@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2 - 2026-12-24
+
+- Check for stable releases on macOS and Windows at startup, every six hours and on demand. The reader checks AtomGit first and falls back to GitHub when the release information or platform download is unavailable.
+- Open the appropriate installer or portable download in the browser after confirmation. Both platforms include a GitHub backup link in the Help menu.
+
 ## 0.7.1 - 2026-12-24
 
 - Stream Bilibili Index-Translate results for selections and immersive reading on Windows and macOS. Interrupted translations retain their partial text for review and retry.
