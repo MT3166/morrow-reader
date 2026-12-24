@@ -48,9 +48,8 @@ struct ReaderView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let preferred = ReaderPaneWidths(width: geometry.size.width, showsOutline: showsOutline,
-                                             preferredOutline: outlineWidth, preferredTranslation: translationWidth)
-            let widths = paneDrag.wrappedValue.map { preferred.resizing($0.side, by: $0.delta) } ?? preferred
+            let preferred = preferredWidths(in: geometry.size.width)
+            let widths = paneDrag.wrappedValue.map { preferred.resizing($0.side, by: $0.delta, immersive: model.isImmersive) } ?? preferred
             HStack(spacing: 0) {
                 if showsOutline {
                     ReaderSidebar(model: model).frame(width: widths.outline)
@@ -61,7 +60,17 @@ struct ReaderView: View {
                 TranslationPane(model: model, setDirection: setTranslationDirection).frame(width: widths.translation)
             }
         }
-        .modifier(TranslationWork(model: model, request: model.request))
+        .modifier(TranslationWork(model: model, request: model.isImmersive ? nil : model.request))
+        .onExitCommand {
+            if isFinding {
+                controls.dismissSearch()
+                searchQuery = ""
+                isFinding = false
+            } else if model.isImmersive {
+                if model.immersive.showsToolbar { model.immersive.showsToolbar = false }
+                else { model.toggleImmersive() }
+            }
+        }
         .alert("无法打开 PDF", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
@@ -94,7 +103,8 @@ struct ReaderView: View {
     }
 
     private var documentPane: some View {
-        VStack(spacing: 0) {
+        let layout = model.isImmersive ? AnyLayout(ZStackLayout(alignment: .top)) : AnyLayout(VStackLayout(spacing: 0))
+        return layout {
             if isFinding {
                 PDFSearchBar(controls: controls, query: searchState.projectedValue) {
                     searchQuery = ""
@@ -104,6 +114,7 @@ struct ReaderView: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 10)
                     .background(Color(nsColor: .underPageBackgroundColor))
+                    .zIndex(1)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             PDFCanvas(model: model, controls: controls)
@@ -147,8 +158,22 @@ struct ReaderView: View {
             })
     }
 
+    private func preferredWidths(in width: CGFloat) -> ReaderPaneWidths {
+        let session = model.immersive
+        let outline = model.isImmersive ? session.outlineWidth ?? outlineWidth : outlineWidth
+        let widths = ReaderPaneWidths(width: width, showsOutline: showsOutline, preferredOutline: outline,
+                                      preferredTranslation: translationWidth, immersive: model.isImmersive)
+        guard model.isImmersive, let translation = session.translationWidth else { return widths }
+        return widths.resizing(.translation, by: widths.translation - translation, immersive: true)
+    }
+
     private func savePaneWidth(_ side: ReaderPaneWidths.Side, from preferred: ReaderPaneWidths, by delta: CGFloat) {
-        let widths = preferred.resizing(side, by: delta)
+        let widths = preferred.resizing(side, by: delta, immersive: model.isImmersive)
+        if model.isImmersive {
+            if side == .outline { model.immersive.outlineWidth = widths.outline }
+            model.immersive.translationWidth = widths.translation
+            return
+        }
         switch side {
         case .outline: outlineWidth = widths.outline
         case .translation: translationWidth = widths.translation

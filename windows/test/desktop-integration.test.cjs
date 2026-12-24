@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildApplicationMenu } = require('../application-menu.cjs');
+const { buildApplicationMenu, buildTabContextMenu } = require('../application-menu.cjs');
 const { registerPDF, installerAssociationScript, defaultAppsURL } = require('../file-association.cjs');
 const flatten = items => items.flatMap(item => [item, ...flatten(item.submenu || [])]);
 test('menu dispatches commands and distinguishes duplicate recent names', () => {
@@ -20,6 +20,26 @@ test('menu disables document commands and tab switching when unavailable', () =>
   const items = flatten(buildApplicationMenu({ command() {}, recent: [], canUseDocument: false, tabCount: 1, dialogOpen: true }));
   for (const label of ['关闭标签', '在 PDF 中查找…', '放大 PDF', '上一个 PDF 标签', '打开 PDF…']) assert.equal(items.find(item => item.label === label).enabled, false, label);
 });
+
+test('the PDF tab menu copies and reveals the clicked file path and closes its tab', () => {
+  const filePath = 'C:\\文档 示例\\lecture #1.pdf';
+  const calls = [];
+  const items = buildTabContextMenu({
+    filePath,
+    copy: file => calls.push(['copy', file]),
+    reveal: file => calls.push(['reveal', file]),
+    close: () => calls.push(['close']),
+  });
+  assert.deepEqual(items.map(item => item.label ?? item.type), ['复制文件路径', '在文件夹中显示', 'separator', '关闭标签']);
+  for (const item of items) item.click?.();
+  assert.deepEqual(calls, [['copy', filePath], ['reveal', filePath], ['close']]);
+});
+
+test('the built-in sample tab menu only offers closing the tab', () => {
+  const items = buildTabContextMenu({ close() {} });
+  assert.deepEqual(items.map(item => item.label), ['关闭标签']);
+});
+
 test('registration makes the reader selectable in Open With and Default Apps', () => {
   const calls = [];
   registerPDF('C:\\Portable Apps\\MorrowReader.exe', (file, args) => calls.push([file, args]));

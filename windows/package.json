@@ -1,7 +1,7 @@
 {
   "name": "morrow-reader-windows",
   "productName": "Morrow Reader",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "PDF reader with inline selection translation",
   "author": "Morrow Reader contributors",
   "license": "MIT",

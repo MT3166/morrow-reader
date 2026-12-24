@@ -127,6 +127,7 @@ final class ReaderWorkspace {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         if selectedID != id {
             let previous = activeReader
+            previous.immersiveEngine.stop()
             previous.controls.dismissSearch()
             saveActivePresentation()
             tab.reader.syncTranslationPreferences(from: previous)
@@ -145,12 +146,14 @@ final class ReaderWorkspace {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         if selectedID == id { saveActivePresentation() }
         let closing = tabs[index].reader
+        closing.immersiveEngine.stop()
         closing.cancelOutlineGeneration()
         closing.onCustomOutlineChange = nil
         tabs.remove(at: index)
         defer { saveTabSession() }
         guard selectedID == id else { return }
         let next = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)]
+        if next == nil { closing.immersive.enabled = false }
         (next?.reader ?? emptyReader).syncTranslationPreferences(from: closing)
         selectedID = next?.id
         if let error = closing.errorMessage { activeReader.errorMessage = error }
@@ -241,6 +244,7 @@ final class ReaderWorkspace {
     private func makeReader() -> ReaderModel {
         let reader = activeReader
         return ReaderModel(translationProvider: reader.translationProvider, approvedProviders: reader.approvedProviders,
-                           translationSettings: reader.translationSettings, translationDirection: reader.translationDirection)
+                           translationSettings: reader.translationSettings, translationDirection: reader.translationDirection,
+                           immersive: reader.immersive)
     }
 }

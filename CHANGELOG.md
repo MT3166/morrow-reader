@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 - 2026-12-24
+
+- Read the PDF and its translation side by side on macOS and Windows. Immersive mode opens with equal panes, hides the sidebar and translation settings, and synchronizes scrolling and keyboard navigation across pages.
+- Added original-layout and reflow translation on macOS, with separate page translation consent, an optional second provider and next-page pretranslation.
+- Right-click a PDF tab to copy its path, reveal the file in Finder or File Explorer, or close the tab.
+
 ## 0.6.3 - 2026-12-23
 
 - Zoom the PDF around the pointer with Ctrl and the mouse wheel on Windows, or Control or Command and the wheel on macOS.

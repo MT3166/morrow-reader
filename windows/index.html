@@ -40,6 +40,8 @@
         <button id="zoom-in" class="icon-button" data-icon="plus" title="放大（Ctrl++）" aria-label="放大" disabled></button>
       </div>
       <button id="find-toggle" class="icon-button" data-icon="search" title="查找（Ctrl+F）" aria-label="查找" aria-expanded="false" aria-controls="find-bar" disabled></button>
+      <button id="toggle-page-toolbar" class="icon-button" type="button" data-icon="up" aria-controls="translation-heading translation-controls page-translation-bar" aria-expanded="true" title="收起翻译工具栏" aria-label="收起翻译工具栏" hidden></button>
+      <button id="exit-page-mode" class="quiet-button icon-label" data-icon="close" type="button" hidden>退出沉浸</button>
     </div>
   </header>
 
@@ -83,11 +85,11 @@
 
     <div id="right-divider" class="divider" role="separator" tabindex="0" aria-label="调整翻译栏宽度" aria-orientation="vertical" aria-controls="translation"></div>
     <aside id="translation" class="translation" aria-labelledby="translation-title">
-      <div class="pane-heading translation-heading">
+      <div id="translation-heading" class="pane-heading translation-heading">
         <h2 id="translation-title" class="icon-label" data-icon="translate"><span>划词翻译</span></h2>
         <button id="page-mode" class="quiet-button icon-label" data-icon="scan" type="button" title="切换沉浸式翻译（实验）" aria-label="沉浸模式（实验）" aria-pressed="false">沉浸模式</button>
       </div>
-      <div class="translation-controls">
+      <div id="translation-controls" class="translation-controls">
         <div class="provider-control">
           <label><span>服务</span><select id="provider" aria-label="翻译服务"></select></label>
           <button id="configure-provider" class="quiet-button icon-label" data-icon="gear" type="button" title="配置当前服务" hidden><span>配置</span></button>
@@ -124,7 +126,7 @@
         </section>
       </div>
       <div id="page-translation" class="page-translation" hidden>
-        <div class="page-translation-bar">
+        <div id="page-translation-bar" class="page-translation-bar">
           <h3 id="translated-page-title">译文页</h3>
           <div class="page-view-switch" role="group" aria-label="译文排版">
             <button type="button" id="page-view-layout" class="icon-label" data-icon="pages" aria-pressed="true">保留版式</button>
@@ -137,13 +139,19 @@
         </div>
         <div id="page-permissions" class="page-permissions" hidden></div>
         <p id="page-layout-status" class="muted" role="status" hidden></p>
-        <div id="translated-page-scroll" class="translated-page-scroll" role="region" aria-label="当前页译文" tabindex="0">
-          <div id="page-layout" class="page-layout" hidden>
-            <canvas id="page-layout-canvas" aria-hidden="true"></canvas>
-            <div id="page-layout-text" class="page-layout-layer"></div>
-          </div>
-          <article id="translated-page" class="translated-page" aria-labelledby="translated-page-title"></article>
+        <div id="translated-page-scroll" class="translated-page-scroll" role="region" aria-label="连续译文" tabindex="0">
+          <div id="translated-pages"></div>
+          <p id="page-message" class="muted" hidden></p>
         </div>
+        <template id="translation-sheet">
+          <section class="translation-sheet">
+            <div class="page-layout" hidden>
+              <canvas aria-hidden="true"></canvas>
+              <div class="page-layout-layer"></div>
+            </div>
+            <article class="translated-page"></article>
+          </section>
+        </template>
         <div id="page-retry-bar" class="page-retry-bar" hidden>
           <button id="page-retry" class="quiet-button icon-label" data-icon="refresh" type="button"><span>重试失败的段落</span></button>
         </div>

@@ -14,6 +14,7 @@ struct ReaderWindow: View {
     }
 
     private var reader: ReaderModel { workspace.activeReader }
+    private var outlineVisible: Bool { reader.isImmersive ? reader.immersive.showsOutline : showsOutline }
     private var controls: PDFControls { reader.controls }
 
     init(workspace: ReaderWorkspace, openPDFs: @escaping () -> Void) {
@@ -29,7 +30,7 @@ struct ReaderWindow: View {
                 workspace.unlock(selectedID, with: password)
             }, cancelUnlock: {
                 workspace.cancelUnlock(selectedID)
-            }, setTranslationDirection: workspace.setTranslationDirection, showsOutline: showsOutline)
+            }, setTranslationDirection: workspace.setTranslationDirection, showsOutline: outlineVisible)
             .id(selectedID)
         }
         .overlayPreferenceValue(PDFZoomAnchor.self) { anchor in
@@ -66,7 +67,12 @@ struct ReaderWindow: View {
         HStack(spacing: 4) {
             // Leave room for the standard macOS window buttons.
             Color.clear.frame(width: 78).accessibilityHidden(true)
-            headerButton(showsOutline ? "收起边栏" : "展开边栏", icon: "sidebar.left") { showsOutline.toggle() }
+            headerButton(outlineVisible ? "收起边栏" : "展开边栏", icon: "sidebar.left") {
+                if reader.isImmersive {
+                    reader.immersiveViewport.preservePosition()
+                    reader.immersive.showsOutline.toggle()
+                } else { showsOutline.toggle() }
+            }
             if !workspace.tabs.isEmpty { tabList }
             headerButton("打开 PDF（⌘O）", icon: "plus", action: openPDFs)
             WindowDragArea()
@@ -115,6 +121,14 @@ struct ReaderWindow: View {
                 .disabled(reader.page + 1 >= reader.pageCount)
             Divider().frame(height: 13).padding(.horizontal, 3)
             PDFZoomControl(reader: reader, showsOptions: showsZoomOptions.projectedValue)
+            if reader.isImmersive {
+                let expanded = reader.immersive.showsToolbar
+                headerButton(expanded ? "收起翻译工具栏" : "展开翻译工具栏", icon: expanded ? "chevron.up" : "chevron.down") {
+                    reader.immersive.showsToolbar.toggle()
+                }
+                Button("退出沉浸") { reader.toggleImmersive() }
+                    .controlSize(.small)
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .contain)
@@ -166,5 +180,18 @@ struct ReaderWindow: View {
         .frame(height: 27)
         .background(active ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
                     in: RoundedRectangle(cornerRadius: 5))
+        .contextMenu {
+            if let url = tab.url {
+                Button("复制文件路径") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.path, forType: .string)
+                }
+                Button("在文件夹中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                Divider()
+            }
+            Button("关闭标签") { workspace.close(tab.id) }
+        }
     }
 }

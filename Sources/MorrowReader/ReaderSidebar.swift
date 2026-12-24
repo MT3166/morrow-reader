@@ -3,6 +3,7 @@ import SwiftUI
 struct ReaderSidebar: View {
     let model: ReaderModel
     @AppStorage("readerSidebarView") private var mode: Mode = .outline
+    @State private var temporaryMode: Mode?
 
     private enum Mode: String {
         case outline, pages
@@ -10,7 +11,11 @@ struct ReaderSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("边栏视图", selection: $mode) {
+            let selection = Binding(get: { model.isImmersive ? temporaryMode ?? mode : mode }, set: { value in
+                if model.isImmersive { temporaryMode = value }
+                else { mode = value }
+            })
+            Picker("边栏视图", selection: selection) {
                 Text("目录").tag(Mode.outline)
                 Text("页面").tag(Mode.pages)
             }
@@ -20,7 +25,7 @@ struct ReaderSidebar: View {
             .frame(height: 46)
             Divider().padding(.horizontal, 12)
 
-            switch mode {
+            switch selection.wrappedValue {
             case .outline: ReaderOutlinePane(model: model)
             case .pages: PageThumbnailPane(model: model)
             }

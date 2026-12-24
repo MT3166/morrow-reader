@@ -4,6 +4,16 @@ import Testing
 @testable import MorrowReader
 
 struct ReaderLayoutTests {
+    @Test func immersivePagesShareAvailableWidthOnWideAndNarrowScreens() {
+        for width: CGFloat in [860, 1240, 1920, 2560] {
+            let widths = ReaderPaneWidths(width: width, showsOutline: false, preferredOutline: 205,
+                                          preferredTranslation: 310, immersive: true)
+            #expect(widths.outline == 0)
+            #expect(widths.document == widths.translation)
+            #expect(widths.document + widths.translation + ReaderPaneWidths.dividerWidth == width)
+        }
+    }
+
     @Test func narrowWindowsKeepSpaceForAllThreePanes() {
         let widths = ReaderPaneWidths(width: 860, showsOutline: true, preferredOutline: 380, preferredTranslation: 580)
         #expect(widths.outline >= ReaderPaneWidths.minimumOutline)

@@ -151,7 +151,18 @@ button.icon-label { justify-content: center; }
   padding: 6px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); box-shadow: var(--shadow); }
 .reading.drop-target::after { position: absolute; inset: 6px; z-index: 4; border: 2px dashed var(--accent); border-radius: 7px; content: ""; pointer-events: none; }
 
-.translation { background: var(--surface); }
+.translation { position: relative; background: var(--surface); }
+#exit-page-mode { white-space: nowrap; }
+.immersive .translation-heading { display: none; }
+.immersive .translation-controls { padding-top: 10px; }
+.toolbar-collapsed :is(.translation-heading, .translation-controls, .page-translation-bar) { display: none; }
+.immersive :is(.translation-controls, .page-translation-bar, .page-permissions, #page-layout-status, .page-retry-bar) {
+  position: relative; z-index: 1; background: var(--panel);
+}
+.immersive .page-permissions { padding-top: 8px; }
+.immersive :is(#page-layout-status, .page-retry-bar) { order: 1; }
+.immersive #page-layout-status { margin-top: auto; padding-block: 5px; }
+.immersive #page-layout-status[hidden] ~ .page-retry-bar { margin-top: auto; }
 .pane-heading { padding: 13px var(--panel-inset) 9px; background: var(--panel); }
 .pane-heading h2 { font-size: 15px; font-weight: 650; }
 .pane-heading h2 .reader-icon { color: var(--accent); width: 17px; height: 17px; margin-right: 1px; }
@@ -185,7 +196,7 @@ button.icon-label { justify-content: center; }
 .result-heading { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
 .translation-result { margin-top: 4px; max-width: 68ch; font-size: 15px; line-height: 1.65; white-space: pre-wrap; }
 #retry-translation { margin-top: 6px; }
-.page-translation { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.page-translation { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--mat); }
 .page-translation-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; padding: 10px var(--panel-inset); }
 .page-translation-bar h3 { font-size: 13px; }
 .page-translation-bar p { font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -204,7 +215,12 @@ button.icon-label { justify-content: center; }
 .page-layout-text { position: absolute; margin: 0; line-height: 1.2; white-space: pre; overflow: hidden; }
 .page-permissions { padding: 0 var(--panel-inset) 7px; overflow: auto; max-height: 60%; }
 .page-permissions .consent { margin: 0 0 5px; }
-.translated-page-scroll { overflow: auto; min-height: 0; flex: 1; padding: 3px var(--panel-inset) 16px; }
+.translated-page-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
+#translated-pages { position: relative; overflow: clip; }
+#page-message { padding: var(--panel-inset); }
+.translation-sheet { position: absolute; background: var(--surface); box-shadow: var(--paper-shadow); }
+.translation-sheet :is(.page-layout, .translated-page) { height: 100%; }
+.translation-sheet .translated-page { overflow: auto; overflow-anchor: none; }
 .translated-page { min-height: 100%; padding: 18px clamp(13px, 2vw, 26px); border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .translated-page h4 { font-size: 16px; line-height: 1.4; margin: 0 0 10px; }
 .translated-page p { max-width: 70ch; font-size: 15px; line-height: 1.75; margin: 0 0 12px; }

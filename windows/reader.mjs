@@ -20,10 +20,13 @@ const providerStates = new Map();
 const pageProviderStates = new Map();
 const pageOptions = { enabled: false, prefetch: false, secondary: '', rightWidth: null };
 let pageView = 'layout';
-let layoutTextStatus;
+const sheets = new Map();
+let visiblePages = [];
+let focusedPage;
+let mirroredTop = 0;
 let pageTimer;
 let pageRequestId = 0;
-let renderedPage;
+const translatedScroll = $('translated-page-scroll');
 const pageTranslation = new PageTranslation({
   readPage: readPageText, splitText: splitPageText, translate: requestPageBlock, onUpdate: renderTranslatedPage,
 });
@@ -42,8 +45,7 @@ const navContent = $('navigation-content');
 const zoom = $('zoom');
 const pageField = $('page');
 const { events, links, viewer } = makeViewer(pdfContainer);
-const layoutPage = new LayoutPage({ frame: $('page-layout'), canvas: $('page-layout-canvas'), layer: $('page-layout-text'),
-  filter: textPaintingFilter(OPS), onStatus: updateLayoutStatus });
+const layoutFilter = textPaintingFilter(OPS);
 
 const icons = {
   plus: 'M8 3v10M3 8h10', minus: 'M3 8h10', close: 'm4 4 8 8m0-8-8 8',
@@ -142,6 +144,10 @@ function renderTabs() {
     button.tabIndex = tab === active ? 0 : -1;
     button.addEventListener('click', () => activate(tab));
     const close = iconButton('close', `关闭 ${tab.name}`, () => closeTab(tab));
+    wrapper.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      api.tabContextMenu(tab.id, Math.round(event.clientX), Math.round(event.clientY));
+    });
     wrapper.append(button, close);
     element.append(wrapper);
   }
@@ -410,16 +416,17 @@ events.on('pagesinit', async () => {
   updateDocument();
   viewer.update();
   renderNavigation();
-  if (pageOptions.enabled) queuePageTranslation();
   if (!tab.outline && !tab.outlineLoading) void loadOutline(tab);
 });
-events.on('updateviewarea', ({ location }) => captureView(location));
+events.on('updateviewarea', ({ location }) => {
+  captureView(location);
+  if (ready && pageOptions.enabled) syncVisiblePages();
+});
 events.on('pagechanging', ({ pageNumber }) => {
   if (!displayed) return;
   displayed.page = pageNumber;
   updateReaderControls();
   updateNavigationCurrent();
-  if (ready && pageOptions.enabled) queuePageTranslation();
 });
 events.on('scalechanging', () => { if (ready) updateReaderControls(); });
 events.on('textlayerrendered', ({ pageNumber }) => {
@@ -467,7 +474,17 @@ zoom.addEventListener('change', () => setZoom(zoom.value));
 $('zoom-in').addEventListener('click', () => stepZoom(1));
 $('zoom-out').addEventListener('click', () => stepZoom(-1));
 let wheelDelta = 0;
-pdfContainer.addEventListener('wheel', event => {
+translatedScroll.addEventListener('wheel', event => {
+  if (!ready || !pageOptions.enabled || event.shiftKey || !event.deltaY) return;
+  if (event.ctrlKey) { zoomWheel(event); return; }
+  if (pdfContainer.scrollHeight <= pdfContainer.clientHeight) return;
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pdfContainer.clientHeight : 1;
+  pdfContainer.scrollBy(0, event.deltaY * unit);
+}, { passive: false });
+
+pdfContainer.addEventListener('wheel', zoomWheel, { passive: false });
+function zoomWheel(event) {
   if (!event.ctrlKey) { wheelDelta = 0; return; }
   event.preventDefault();
   if (!ready) return;
@@ -478,7 +495,7 @@ pdfContainer.addEventListener('wheel', event => {
   if (!steps) return;
   wheelDelta -= steps;
   stepZoom(-steps, event);
-}, { passive: false });
+}
 $('previous-page').addEventListener('click', () => goToPage(viewer.currentPageNumber - 1));
 $('next-page').addEventListener('click', () => goToPage(viewer.currentPageNumber + 1));
 pageField.addEventListener('change', () => goToPage(pageField.value));
@@ -604,10 +621,14 @@ function outlineList(tab, items, isCustom, depth = 0) {
   return list;
 }
 
+function navigationMode() {
+  return pageOptions.enabled ? pageOptions.navigation : prefs.navigation;
+}
+
 function updateNavigationCurrent() {
   const page = active?.page;
   let current;
-  if (prefs.navigation === 'outline') {
+  if (navigationMode() === 'outline') {
     const visible = currentNavigation.filter(element => !element.closest('[hidden]'));
     const selected = active?.selectedOutline;
     current = visible.find(element => element.outlineItem === selected && selected?.page === page) ??
@@ -629,7 +650,7 @@ function renderNavigation() {
   currentNavigation = [];
   navContent.replaceChildren();
   const tab = active;
-  const outlineMode = prefs.navigation === 'outline';
+  const outlineMode = navigationMode() === 'outline';
   const custom = ready && outlineMode && tab.outline && !tab.outline.length;
   $('mode-outline').setAttribute('aria-pressed', String(outlineMode));
   $('mode-pages').setAttribute('aria-pressed', String(!outlineMode));
@@ -638,7 +659,7 @@ function renderNavigation() {
   $('add-outline').disabled = Boolean(tab?.outlineAbort);
   setActionLabel($('generate-outline'), tab?.outlineAbort ? '识别中…' : tab?.chapters.length ? '重新生成' : '生成目录',
     tab?.outlineAbort || tab?.chapters.length ? 'refresh' : 'list');
-  if (!prefs.sidebar) return;
+  if ($('navigation').hidden) return;
   let message;
   if (!ready) message = '打开 PDF 后即可导航。';
   else if (!outlineMode) {
@@ -734,19 +755,20 @@ $('generate-outline').addEventListener('click', async () => {
 
 function layout() {
   const width = $('workspace').clientWidth;
-  const slots = prefs.sidebar ? 14 : 7;
+  const { sidebar, leftWidth, rightWidth } = pageOptions.enabled ? pageOptions : prefs;
+  const slots = sidebar ? 14 : 7;
   const paneSpace = width - slots - 300;
-  const left = prefs.sidebar ? Math.min(prefs.leftWidth, paneSpace - 240) : 0;
+  const left = sidebar ? Math.min(leftWidth, paneSpace - 240) : 0;
   const rightMax = paneSpace - left;
-  const preferredRight = pageOptions.enabled ? pageOptions.rightWidth ?? Math.max(prefs.rightWidth, Math.min(520, width * 0.4)) : prefs.rightWidth;
+  const preferredRight = rightWidth ?? (width - slots - left) / 2;
   const right = Math.min(preferredRight, rightMax);
   $('workspace').style.setProperty('--left-width', `${left}px`);
   $('workspace').style.setProperty('--right-width', `${right}px`);
-  $('workspace').classList.toggle('navigation-hidden', !prefs.sidebar);
-  $('navigation').hidden = !prefs.sidebar;
-  $('left-divider').hidden = !prefs.sidebar;
-  $('toggle-navigation').setAttribute('aria-pressed', String(prefs.sidebar));
-  $('toggle-navigation').title = prefs.sidebar ? '隐藏导航栏' : '显示导航栏';
+  $('workspace').classList.toggle('navigation-hidden', !sidebar);
+  $('navigation').hidden = !sidebar;
+  $('left-divider').hidden = !sidebar;
+  $('toggle-navigation').setAttribute('aria-pressed', String(sidebar));
+  $('toggle-navigation').title = sidebar ? '隐藏导航栏' : '显示导航栏';
   for (const [id, minimum, maximum, value] of [
     ['left-divider', 155, Math.min(380, paneSpace - right), left], ['right-divider', 240, rightMax, right],
   ]) {
@@ -765,7 +787,7 @@ function resizeDivider(id, isLeft) {
     const min = Number(element.getAttribute('aria-valuemin'));
     const max = Number(element.getAttribute('aria-valuemax'));
     const width = Math.round(Math.min(Math.max(min, max), Math.max(min, value)));
-    if (!isLeft && pageOptions.enabled) pageOptions.rightWidth = width;
+    if (pageOptions.enabled) pageOptions[key] = width;
     else prefs[key] = width;
     layout();
   }
@@ -793,22 +815,25 @@ function resizeDivider(id, isLeft) {
 resizeDivider('left-divider', true);
 resizeDivider('right-divider', false);
 window.addEventListener('resize', layout);
-let previousReadingWidth;
-new ResizeObserver(([entry]) => {
-  const width = entry.contentRect.width;
-  if (ready && width && width !== previousReadingWidth && viewer.currentScaleValue === 'page-width') {
-    setZoom('page-width');
-  }
-  previousReadingWidth = width;
+let resizeFrame;
+new ResizeObserver(() => {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    if (!ready || !pdfContainer.clientWidth) return;
+    if (viewer.currentScaleValue === 'page-width') setZoom('page-width');
+    else if (pageOptions.enabled) viewer.update();
+  });
 }).observe(pdfContainer);
 for (const mode of ['outline', 'pages']) $(`mode-${mode}`).addEventListener('click', () => {
-  if (prefs.navigation === mode) return;
-  prefs.navigation = mode;
+  if (navigationMode() === mode) return;
+  if (pageOptions.enabled) pageOptions.navigation = mode;
+  else prefs.navigation = mode;
   api.preferences(prefs);
   renderNavigation();
 });
 $('toggle-navigation').addEventListener('click', () => {
-  prefs.sidebar = !prefs.sidebar;
+  const options = pageOptions.enabled ? pageOptions : prefs;
+  options.sidebar = !options.sidebar;
   layout();
   api.preferences(prefs);
   renderNavigation();
@@ -920,7 +945,7 @@ function renderPagePermissions() {
     const description = document.createElement('p');
     const provider = providers[id];
     description.textContent = status?.host
-      ? `允许 ${provider.name} 接收当前页文字。开启预翻译后，也会发送下一页的文字。`
+      ? `允许 ${provider.name} 接收屏幕内可见页面的全文。开启预翻译后，也会发送下一页的文字。`
       : status?.pending || !status ? `正在检查 ${provider.name}…`
         : `${provider.name}。${errorMessage(status.error)}`;
     const button = document.createElement('button');
@@ -948,23 +973,20 @@ function renderPagePermissions() {
   permissions.hidden = !permissions.childElementCount;
 }
 
-function pageMessage(message, page = ready ? viewer.currentPageNumber : null) {
-  $('translated-page-title').textContent = page ? `第 ${page} 页译文` : '译文页';
+function pageMessage(message) {
+  $('page-message').textContent = message;
+  $('page-message').hidden = !message;
   $('translated-page-progress').textContent = '';
   renderPagePrefetch(null);
-  $('translated-page').textContent = message;
-  $('translated-page-scroll').scrollTop = 0;
   $('page-retry-bar').hidden = true;
-  renderedPage = null;
-  layoutTextStatus = null;
-  syncLayoutPage([]);
+  updateLayoutStatus();
 }
 
-function updateLayoutStatus(status) {
-  if (status === 'ready' && layoutTextStatus) status = layoutTextStatus;
+function updateLayoutStatus() {
+  const sheet = sheets.get(viewer.currentPageNumber);
+  const status = sheet?.textStatus || sheet?.status;
   const note = $('page-layout-status');
   const message = {
-    loading: '正在绘制原版式…',
     empty: '本页没有可提取的文字。扫描页需要先进行 OCR。',
     unreadable: '无法提取本页文字。可以重新读取本页。',
     partial: '部分译文放不进原位置，或无法定位。可在「文字重排」中阅读。',
@@ -972,28 +994,90 @@ function updateLayoutStatus(status) {
   }[status] ?? '';
   if (note.textContent !== message) note.textContent = message;
   note.hidden = !message;
-  $('translated-page').hidden = ['ready', 'partial', 'empty', 'unreadable'].includes(status);
 }
 
-function syncLayoutPage(blocks) {
-  const pdf = ready && pageOptions.enabled && pageView === 'layout' ? active?.pdf : null;
-  if (!pdf) {
-    if (layoutPage.page) layoutPage.clear();
-    updateLayoutStatus('reflow');
-    return;
+function createSheet(page) {
+  const element = $('translation-sheet').content.firstElementChild.cloneNode(true);
+  element.dataset.pageNumber = page;
+  element.setAttribute('aria-label', '第 ' + page + ' 页译文');
+  const article = element.querySelector('article');
+  article.textContent = '正在准备译文…';
+  const sheet = { element, article };
+  sheets.set(page, sheet);
+  const track = $('translated-pages');
+  const next = [...track.children].find(child => Number(child.dataset.pageNumber) > page);
+  track.insertBefore(element, next ?? null);
+  if (pageView === 'layout') {
+    sheet.layout = new LayoutPage({ frame: element.querySelector('.page-layout'), canvas: element.querySelector('canvas'),
+      layer: element.querySelector('.page-layout-layer'), filter: layoutFilter, onStatus(status) {
+        sheet.status = status;
+        article.hidden = status !== 'error';
+        if (status === 'error' && sheet.result) renderArticle(article, sheet.result);
+        updateLayoutStatus();
+      } });
+    void sheet.layout.open(active.pdf, page);
   }
-  const page = viewer.currentPageNumber;
-  if (layoutPage.page?.pdf !== pdf || layoutPage.page.pageNumber !== page) void layoutPage.open(pdf, page);
-  if (blocks) layoutPage.update(blocks);
+  return sheet;
 }
+
+function removeSheet(page) {
+  const sheet = sheets.get(page);
+  sheet.layout?.clear();
+  sheet.element.remove();
+  sheets.delete(page);
+}
+
+function syncVisiblePages(force = false) {
+  const { views, ids } = viewer._getVisiblePages();
+  if (!views.length) return;
+  const pages = [...ids];
+  const changed = pages.length !== visiblePages.length || pages.some((page, i) => page !== visiblePages[i]);
+  visiblePages = pages;
+  for (const page of sheets.keys()) if (!ids.has(page)) removeSheet(page);
+  const track = $('translated-pages');
+  track.style.width = pdfContainer.scrollWidth + 'px';
+  track.style.height = pdfContainer.scrollHeight - pdfContainer.clientHeight + translatedScroll.clientHeight + 'px';
+  for (const { id, view, x, y } of views) {
+    const sheet = sheets.get(id) ?? createSheet(id);
+    sheet.top = y;
+    const style = sheet.element.style;
+    style.top = y + 'px';
+    style.height = view.div.clientHeight + 'px';
+    style.left = x + 'px';
+    style.width = view.div.clientWidth + 'px';
+  }
+  syncScroll();
+  if (force || changed || viewer.currentPageNumber !== focusedPage) queuePageTranslation();
+}
+
+function syncScroll() {
+  if (!ready || !pageOptions.enabled) return;
+  translatedScroll.scrollTop = pdfContainer.scrollTop;
+  mirroredTop = translatedScroll.scrollTop;
+  for (const sheet of sheets.values()) {
+    const { article, top } = sheet;
+    if (article.hidden || article.scrollHeight <= article.clientHeight) continue;
+    const height = article.clientHeight;
+    const viewport = pdfContainer.clientHeight;
+    const start = Math.max(0, top - viewport / 2);
+    const end = Math.min(pdfContainer.scrollHeight - viewport, top + height - viewport / 2);
+    const progress = Math.max(0, Math.min(1, (mirroredTop - start) / Math.max(1, end - start)));
+    article.scrollTop = progress * (article.scrollHeight - height);
+  }
+}
+
+pdfContainer.addEventListener('scroll', syncScroll);
+translatedScroll.addEventListener('scroll', () => {
+  if (!ready || !pageOptions.enabled || translatedScroll.scrollTop === mirroredTop) return;
+  pdfContainer.scrollTop = translatedScroll.scrollTop;
+});
 
 for (const view of ['layout', 'reflow']) $('page-view-' + view).addEventListener('click', () => {
   if (pageView === view) return;
   pageView = view;
   for (const option of ['layout', 'reflow']) $('page-view-' + option).setAttribute('aria-pressed', String(option === view));
-  $('translated-page-scroll').scrollTop = 0;
-  syncLayoutPage();
-  queuePageTranslation();
+  for (const page of sheets.keys()) removeSheet(page);
+  if (ready) syncVisiblePages(true);
 });
 
 function renderPagePrefetch(prefetch) {
@@ -1007,25 +1091,28 @@ function renderPagePrefetch(prefetch) {
   indicator.hidden = !text;
 }
 
-function renderTranslatedPage({ page, phase, blocks, done, total, prefetch }) {
+function renderTranslatedPage(result) {
+  const { page, phase, blocks, done, total, prefetch, neighbors } = result;
   if (!pageOptions.enabled || !ready || page !== viewer.currentPageNumber) return;
-  const article = $('translated-page');
-  if (renderedPage !== page) {
-    article.replaceChildren();
-    $('translated-page-scroll').scrollTop = 0;
-  }
-  renderedPage = page;
   $('translated-page-title').textContent = `第 ${page} 页译文`;
   const progress = $('translated-page-progress');
-  const progressText = phase === 'translating' || (phase === 'error' && done < total) ? `翻译中 ${done} / ${total}` : '';
-  if (progress.textContent !== progressText) progress.textContent = progressText;
+  progress.textContent = phase === 'translating' || (phase === 'error' && done < total) ? `翻译中 ${done} / ${total}` : '';
   renderPagePrefetch(prefetch);
-  $('page-retry-bar').hidden = phase !== 'error';
+  const pages = [result, ...neighbors];
+  $('page-retry-bar').hidden = !pages.some(item => item.phase === 'error');
   setActionLabel($('page-retry'), blocks.length ? '重试失败的段落' : '重新读取本页');
-  layoutTextStatus = !blocks.length && (phase === 'empty' || phase === 'error')
-    ? (phase === 'empty' ? 'empty' : 'unreadable') : null;
-  syncLayoutPage(blocks);
-  if (layoutPage.canvases && !blocks.length) updateLayoutStatus('ready');
+  for (const item of pages) {
+    const sheet = sheets.get(item.page);
+    if (!sheet) continue;
+    sheet.result = item;
+    sheet.textStatus = !item.blocks.length && item.phase === 'error' ? 'unreadable' : item.phase === 'empty' ? 'empty' : null;
+    sheet.layout?.update(item.blocks);
+    if (!sheet.article.hidden) renderArticle(sheet.article, item);
+  }
+  updateLayoutStatus();
+}
+
+function renderArticle(article, { phase, blocks }) {
   if (!blocks.length) {
     const message = phase === 'empty' ? '本页没有可提取的文字。扫描页需要先进行 OCR。'
       : phase === 'error' ? '无法读取本页文字。' : '正在读取本页文字…';
@@ -1033,6 +1120,9 @@ function renderTranslatedPage({ page, phase, blocks, done, total, prefetch }) {
     return;
   }
   if (article.firstChild?.nodeType === Node.TEXT_NODE) article.replaceChildren();
+  const top = Math.max(article.getBoundingClientRect().top, translatedScroll.getBoundingClientRect().top);
+  const anchor = [...article.children].find(child => child.getBoundingClientRect().bottom > top);
+  const before = anchor?.getBoundingClientRect().top;
   for (const [index, block] of blocks.entries()) {
     const tag = block.kind === 'heading' ? 'h4' : 'p';
     const previous = article.children[index];
@@ -1048,30 +1138,34 @@ function renderTranslatedPage({ page, phase, blocks, done, total, prefetch }) {
     if (element.textContent !== text) element.textContent = text;
   }
   while (article.children.length > blocks.length) article.lastElementChild.remove();
+  if (anchor?.isConnected) article.scrollTop += anchor.getBoundingClientRect().top - before;
 }
 
 function stopPageTranslation() {
   clearTimeout(pageTimer);
   pageTranslation.stop();
+  $('translated-pages').removeAttribute('style');
+  for (const page of sheets.keys()) removeSheet(page);
+  visiblePages = [];
+  focusedPage = null;
 }
 
 function queuePageTranslation() {
   clearTimeout(pageTimer);
   if (!pageOptions.enabled) return;
+  focusedPage = viewer.currentPageNumber;
   if (!ready || !active?.pdf) { pageMessage('打开 PDF 后即可翻译当前页。'); return; }
+  pageMessage('');
   const ids = selectedPageProviders();
   if (!ids.length || ids.some(id => !pageProviderStates.get(id)?.approved)) {
-    stopPageTranslation();
-    pageMessage('配置并授权所选服务后，即可显示本页译文。');
+    pageTranslation.stop();
     return;
   }
-  const page = viewer.currentPageNumber;
-  const options = { document: active.pdf, page,
+  const options = { document: active.pdf, page: focusedPage, visible: visiblePages,
     providers: ids.map(id => ({ id, maximumLength: Math.min(providers[id].maximumLength,
       ({ niuTrans: 1666, baidu: 2000 })[id] ?? Infinity) })),
     direction: prefs.direction, prefetch: pageOptions.prefetch };
   pageTranslation.pauseForFocus(options);
-  if (page !== renderedPage) pageMessage('正在准备本页译文…', page);
   pageTimer = setTimeout(() => pageTranslation.focus(options), 140);
 }
 
@@ -1111,7 +1205,7 @@ function showDoubaoSignInRequired() {
 async function refreshPageOptions() {
   renderPageProviders();
   const pending = selectedPageProviders().map(id => readPageProviderStatus(id));
-  queuePageTranslation();
+  if (ready && pageOptions.enabled) syncVisiblePages(true);
   await Promise.all(pending);
   renderTranslation();
   updateProviderButton('configure-secondary', pageOptions.secondary);
@@ -1119,11 +1213,34 @@ async function refreshPageOptions() {
   queuePageTranslation();
 }
 
+const pageToolbarToggle = $('toggle-page-toolbar');
+function setPageToolbarCollapsed(collapsed) {
+  $('translation').classList.toggle('toolbar-collapsed', collapsed);
+  pageToolbarToggle.setAttribute('aria-expanded', String(!collapsed));
+  pageToolbarToggle.title = collapsed ? '展开翻译工具栏' : '收起翻译工具栏';
+  pageToolbarToggle.setAttribute('aria-label', pageToolbarToggle.title);
+  setActionLabel(pageToolbarToggle, '', collapsed ? 'down' : 'up');
+}
+
+pageToolbarToggle.addEventListener('click', () => {
+  setPageToolbarCollapsed(pageToolbarToggle.getAttribute('aria-expanded') === 'true');
+});
+
+$('exit-page-mode').addEventListener('click', () => $('page-mode').click());
 $('page-mode').addEventListener('click', () => {
+  captureView();
   pageOptions.enabled = !pageOptions.enabled;
+  pageToolbarToggle.hidden = !pageOptions.enabled;
+  $('exit-page-mode').hidden = !pageOptions.enabled;
+  $('workspace').classList.toggle('immersive', pageOptions.enabled);
+  setPageToolbarCollapsed(pageOptions.enabled);
+  if (pageOptions.enabled) {
+    Object.assign(pageOptions, { sidebar: false, navigation: prefs.navigation, leftWidth: prefs.leftWidth, rightWidth: null });
+  }
   api.pageMode(pageOptions.enabled);
-  layout();
   stopPageTranslation();
+  layout();
+  renderNavigation();
   clearTimeout(selectionTimer);
   selectionTimer = null;
   getSelection()?.removeAllRanges();
@@ -1149,6 +1266,11 @@ $('page-mode').addEventListener('click', () => {
     });
   }
   renderTranslation();
+  if (ready) {
+    if (viewer.currentScaleValue === 'page-width') setZoom('page-width');
+    pdfContainer.focus({ preventScroll: true });
+    viewer.update();
+  }
 });
 $('page-secondary').addEventListener('change', () => {
   pageOptions.secondary = $('page-secondary').value;
@@ -1184,7 +1306,6 @@ function renderTranslation() {
     if (!ready) pageMessage('打开 PDF 后即可翻译当前页。');
     return;
   }
-  if (layoutPage.page) layoutPage.clear();
   const tab = active;
   const text = tab?.text;
   const provider = providers[prefs.provider];
@@ -1315,7 +1436,7 @@ for (const id of ['provider', 'direction']) $(id).addEventListener('change', asy
     stopPageTranslation();
     renderTranslation();
     if (id === 'provider') void refreshPageOptions();
-    else queuePageTranslation();
+    else if (ready) syncVisiblePages(true);
     return;
   }
   if (id === 'provider') await readProviderStatus(provider);
@@ -1449,15 +1570,31 @@ function switchTab(step) {
 }
 const menuCommands = {
   open: pickFiles, recent: reopenRecent, clearRecent, sample: openSample,
-  closeTab: () => { if (active) closeTab(active); },
+  closeTab(id) {
+    const tab = id === undefined ? active : byId.get(id);
+    if (tab) closeTab(tab);
+  },
   find: () => { if (ready) setSearch(true); },
   zoomIn: () => stepZoom(1), zoomOut: () => stepZoom(-1), zoom: setZoom, switchTab,
 };
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
+  if (pageOptions.enabled && ready && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      !event.target.closest('input, textarea, select, [contenteditable], [role="menu"], #recent-menu')) {
+    const screen = Math.round(pdfContainer.clientHeight * 0.9);
+    const distance = { PageDown: screen, PageUp: -screen, ArrowDown: 40, ArrowUp: -40 };
+    if (event.key === ' ' && !event.target.closest('button')) distance[' '] = event.shiftKey ? -screen : screen;
+    if (Object.hasOwn(distance, event.key)) {
+      event.preventDefault();
+      pdfContainer.scrollBy(0, distance[event.key]);
+      return;
+    }
+  }
   if (event.key === 'Escape') {
     if (!$('recent-menu').hidden) setRecent(false);
     else if (searchOpen) { hideSearch(); pdfContainer.focus(); }
+    else if (pageOptions.enabled && pageToolbarToggle.getAttribute('aria-expanded') === 'true') setPageToolbarCollapsed(true);
+    else if (pageOptions.enabled) $('exit-page-mode').click();
     return;
   }
   if (!event.ctrlKey || event.altKey || event.metaKey) return;

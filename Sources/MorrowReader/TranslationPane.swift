@@ -21,8 +21,50 @@ struct TranslationPane: View {
     }
 
     var body: some View {
+        Group {
+            if model.isImmersive {
+                ImmersivePane(model: model, configure: configure) {
+                    providerPicker
+                    pageOptions
+                }
+            } else {
+                selectionPane
+            }
+        }
+        .onChange(of: model.selection) { copiedText = nil }
+        .onChange(of: model.request?.id) { copiedText = nil }
+        .onChange(of: model.doubaoSession.revision) {
+            model.refreshDoubaoTranslation()
+        }
+        .onChange(of: model.pageProviders, initial: true) { refreshDoubaoSignIn() }
+        .sheet(isPresented: showsDoubaoSignIn.projectedValue, onDismiss: {
+            Task { await model.doubaoSession.refresh() }
+        }) {
+            DoubaoSignInView(session: model.doubaoSession)
+        }
+        .sheet(isPresented: Binding(
+            get: { configurationProvider.wrappedValue != nil },
+            set: { if !$0 { configurationProvider.wrappedValue = nil } }
+        )) {
+            if let selection = configurationProvider.wrappedValue, let provider = TranslationProvider(rawValue: selection) {
+                ProviderConfigurationView(provider: provider, settings: model.pageSettings(for: provider)) { settings in
+                    try settingsStore.save(settings, for: provider)
+                    model.applyConfiguration(settings, for: provider)
+                    storageError.wrappedValue = nil
+                }
+            }
+        }
+    }
+
+    private var selectionPane: some View {
         VStack(spacing: 0) {
             PaneTitle(title: "划词翻译", icon: "translate")
+                .overlay(alignment: .trailing) {
+                    Button("沉浸模式", systemImage: "rectangle.split.2x1") { model.toggleImmersive() }
+                        .controlSize(.small)
+                        .disabled(model.document == nil)
+                        .padding(.trailing, 16)
+                }
             providerPicker
             Divider().padding(.horizontal, 16)
             if let selection = model.selection {
@@ -92,42 +134,52 @@ struct TranslationPane: View {
         .background(.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("划词翻译")
-        .onChange(of: model.selection) { copiedText = nil }
-        .onChange(of: model.request?.id) { copiedText = nil }
-        .onChange(of: model.doubaoSession.revision) {
-            model.refreshDoubaoTranslation()
-        }
-        .onChange(of: model.translationProvider.rawValue, initial: true) { refreshDoubaoSignIn() }
-        .sheet(isPresented: showsDoubaoSignIn.projectedValue, onDismiss: {
-            Task { await model.doubaoSession.refresh() }
-        }) {
-            DoubaoSignInView(session: model.doubaoSession)
-        }
-        .sheet(isPresented: Binding(
-            get: { configurationProvider.wrappedValue != nil },
-            set: { if !$0 { configurationProvider.wrappedValue = nil } }
-        )) {
-            if let selection = configurationProvider.wrappedValue, let provider = TranslationProvider(rawValue: selection) {
-                ProviderConfigurationView(provider: provider, settings: model.translationSettings) { settings in
-                    if model.approvedProviders.contains(provider),
-                       settings.endpoint(for: provider) != model.translationSettings.endpoint(for: provider) {
-                        let approved = model.approvedProviders.subtracting([provider]).map(\.rawValue).sorted()
-                        UserDefaults.standard.set(approved, forKey: "approvedTranslationProviders")
-                    }
-                    try settingsStore.save(settings, for: provider)
-                    model.setTranslationSettings(settings)
-                    storageError.wrappedValue = nil
-                }
-            }
-        }
     }
 
     private func refreshDoubaoSignIn() {
-        guard model.translationProvider.requiresSignIn else { return }
+        guard model.pageProviders.contains(where: { $0.requiresSignIn }) else { return }
         Task { @MainActor in
             await model.doubaoSession.refresh()
             model.refreshDoubaoTranslation()
         }
+    }
+
+    private func configure(_ provider: TranslationProvider) {
+        if provider.requiresSignIn { showsDoubaoSignIn.wrappedValue = true }
+        else { configurationProvider.wrappedValue = provider.rawValue }
+    }
+
+    private var pageOptions: some View {
+        @Bindable var session = model.immersive
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("并发服务", selection: Binding(get: { session.secondary }, set: selectSecondary)) {
+                    Text("不使用").tag(TranslationProvider?.none)
+                    ForEach(TranslationProvider.allCases.filter { $0 != model.translationProvider }) { provider in
+                        Text(provider.name).tag(Optional(provider))
+                    }
+                }
+                if let provider = session.secondary, provider.isConfigurable || provider.requiresSignIn {
+                    Button(provider.requiresSignIn ? "豆包账户" : "配置") { configure(provider) }
+                }
+            }
+            Toggle("预翻译下一页", isOn: $session.prefetch)
+            Picker("排版", selection: $session.reflow) {
+                Text("保留版式").tag(false)
+                Text("文字重排").tag(true)
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func selectSecondary(_ provider: TranslationProvider?) {
+        storageError.wrappedValue = nil
+        do {
+            var settings = TranslationSettings()
+            if let provider, provider.isConfigurable { settings = try settingsStore.configuration(for: provider) }
+            model.immersive.selectSecondary(provider, settings: settings)
+        } catch { storageError.wrappedValue = "无法读取钥匙串中的服务配置。" }
     }
 
     private var providerPicker: some View {

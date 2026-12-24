@@ -14,14 +14,16 @@ struct ReaderPaneWidths {
     let translation: CGFloat
     let document: CGFloat
 
-    init(width: CGFloat, showsOutline: Bool, preferredOutline: CGFloat, preferredTranslation: CGFloat) {
+    init(width: CGFloat, showsOutline: Bool, preferredOutline: CGFloat, preferredTranslation: CGFloat,
+         immersive: Bool = false) {
         let minimumOutline = showsOutline ? Self.minimumOutline : 0
         let available = width - Self.dividerWidth * (showsOutline ? 2 : 1)
         let sideBudget = max(minimumOutline + Self.minimumTranslation, available - Self.minimumDocument)
         outline = showsOutline ? Self.clamp(preferredOutline, minimumOutline,
                                              min(Self.maximumOutline, sideBudget - Self.minimumTranslation)) : 0
-        translation = Self.clamp(preferredTranslation, Self.minimumTranslation,
-                                 min(Self.maximumTranslation, sideBudget - outline))
+        let preferred = immersive ? (available - outline) / 2 : preferredTranslation
+        let maximum = immersive ? sideBudget - outline : min(Self.maximumTranslation, sideBudget - outline)
+        translation = Self.clamp(preferred, Self.minimumTranslation, maximum)
         document = max(0, available - outline - translation)
     }
 
@@ -32,7 +34,7 @@ struct ReaderPaneWidths {
     }
 
     // Drag deltas are measured in the window. The opposite sidebar keeps its width.
-    func resizing(_ side: Side, by delta: CGFloat) -> Self {
+    func resizing(_ side: Side, by delta: CGFloat, immersive: Bool = false) -> Self {
         let extra = max(0, document - Self.minimumDocument)
         switch side {
         case .outline:
@@ -40,7 +42,8 @@ struct ReaderPaneWidths {
             let width = Self.clamp(outline + delta, Self.minimumOutline, min(Self.maximumOutline, outline + extra))
             return Self(outline: width, translation: translation, document: document + outline - width)
         case .translation:
-            let width = Self.clamp(translation - delta, Self.minimumTranslation, min(Self.maximumTranslation, translation + extra))
+            let maximum = immersive ? translation + extra : min(Self.maximumTranslation, translation + extra)
+            let width = Self.clamp(translation - delta, Self.minimumTranslation, maximum)
             return Self(outline: outline, translation: width, document: document + translation - width)
         }
     }

@@ -12,6 +12,7 @@ struct PDFCanvas: NSViewRepresentable {
     func makeNSView(context: Context) -> ReaderPDFView {
         let view = ReaderPDFView()
         view.displayMode = .singlePageContinuous
+        view.displayBox = .cropBox
         view.displayDirection = .vertical
         view.displaysPageBreaks = true
         view.pageBreakMargins = NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
@@ -26,12 +27,15 @@ struct PDFCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ReaderPDFView, context: Context) {
-        guard context.coordinator.documentID != model.documentID else { return }
-        context.coordinator.installDocument(in: view)
+        if context.coordinator.documentID != model.documentID {
+            context.coordinator.installDocument(in: view)
+        }
+        if model.isImmersive { context.coordinator.scheduleViewportRefresh() }
     }
 
     static func dismantleNSView(_ view: ReaderPDFView, coordinator: Coordinator) {
         view.stopWheelMonitor()
+        coordinator.disconnect(from: view)
         NotificationCenter.default.removeObserver(coordinator)
     }
 
@@ -41,15 +45,53 @@ struct PDFCanvas: NSViewRepresentable {
         private weak var view: PDFView?
         private(set) var documentID: UUID?
         private var installing = false
+        private weak var observedClip: NSClipView?
+        private var refreshScheduled = false
 
         init(model: ReaderModel) { self.model = model }
 
         func connect(to view: PDFView) {
             self.view = view
+            if let readerView = view as? ReaderPDFView {
+                model.immersiveViewport.connect(readerView)
+                readerView.viewportDidChange = { [weak self] in self?.scheduleViewportRefresh() }
+            }
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: view)
             center.addObserver(self, selector: #selector(statusChanged), name: .PDFViewPageChanged, object: view)
             center.addObserver(self, selector: #selector(statusChanged), name: .PDFViewScaleChanged, object: view)
+        }
+
+        func disconnect(from view: ReaderPDFView) {
+            view.viewportDidChange = nil
+            let viewport = model.immersiveViewport
+            Task { @MainActor in viewport.disconnect(view) }
+        }
+
+        private func observeScroll(in view: ReaderPDFView) {
+            guard let clip = view.documentView?.enclosingScrollView?.contentView,
+                  clip !== observedClip else { return }
+            if let observedClip {
+                NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: observedClip)
+            }
+            observedClip = clip
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged),
+                                                   name: NSView.boundsDidChangeNotification, object: clip)
+        }
+
+        @objc private func viewportChanged() { scheduleViewportRefresh() }
+
+        func scheduleViewportRefresh() {
+            guard model.isImmersive, !refreshScheduled else { return }
+            refreshScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                refreshScheduled = false
+                guard model.isImmersive, documentID == model.documentID else { return }
+                if let view = view as? ReaderPDFView { observeScroll(in: view) }
+                model.immersiveViewport.refresh()
+            }
         }
 
         func installDocument(in view: ReaderPDFView) {
@@ -70,13 +112,16 @@ struct PDFCanvas: NSViewRepresentable {
                 view.highlightedSelections = [sample]
             }
             installing = false
+            observeScroll(in: view)
             statusChanged()
+            scheduleViewportRefresh()
         }
 
         @objc private func statusChanged() {
             guard !installing else { return }
             Task { @MainActor [weak self] in
                 guard let self, let view, documentID == model.documentID else { return }
+                if model.isImmersive { model.immersiveViewport.refresh() }
                 model.zoom = view.scaleFactor
                 if let page = view.currentPage, let document = view.document {
                     let index = document.index(for: page)
@@ -86,7 +131,7 @@ struct PDFCanvas: NSViewRepresentable {
         }
 
         @objc private func selectionChanged() {
-            guard !installing, let view, documentID == model.documentID else { return }
+            guard !installing, !model.isImmersive, let view, documentID == model.documentID else { return }
             if model.controls.isSelectionChangeSuppressed { return }
             let selection = view.currentSelection
             if model.controls.isShowingSearch, model.controls.shouldIgnoreSearchSelection(selection) { return }
@@ -102,6 +147,7 @@ struct PDFCanvas: NSViewRepresentable {
 
 final class ReaderPDFView: PDFView {
     var positionToRestore: PDFDestination?
+    var viewportDidChange: (() -> Void)?
     weak var controls: PDFControls?
     private var wheelMonitor: Any?
     private var wheelDelta: CGFloat = 0
@@ -132,10 +178,7 @@ final class ReaderPDFView: PDFView {
               let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
                   ?? event.locationInWindow),
               hit === self || hit.isDescendant(of: self),
-              document != nil else {
-            wheelDelta = 0
-            return false
-        }
+              document != nil else { return false }
         guard event.momentumPhase.isEmpty else { return true }
         let delta = event.scrollingDeltaY
         guard delta != 0 else {
@@ -147,6 +190,10 @@ final class ReaderPDFView: PDFView {
                   at: convert(event.locationInWindow, from: nil))
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) { wheelDelta = 0 }
         return true
+    }
+
+    func finishZoomWheel() {
+        wheelDelta = 0
     }
 
     func zoomWheel(delta: CGFloat, precise: Bool, reversed: Bool, at point: CGPoint) {
@@ -180,6 +227,7 @@ final class ReaderPDFView: PDFView {
 
     override func layout() {
         super.layout()
+        viewportDidChange?()
         guard window != nil, let position = positionToRestore else { return }
         positionToRestore = nil
         go(to: position)

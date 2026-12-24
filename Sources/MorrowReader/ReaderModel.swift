@@ -67,6 +67,10 @@ struct OutlineEntry: Identifiable {
 @MainActor @Observable
 final class ReaderModel {
     @ObservationIgnored let controls = PDFControls()
+    let immersiveViewport = ImmersiveViewport()
+    let immersiveEngine = ImmersiveEngine()
+    let immersive: ImmersiveSession
+    var isImmersive: Bool { immersive.enabled && document != nil }
     let doubaoSession: DoubaoSession
     @ObservationIgnored private let pageThumbnails: NSCache<NSNumber, NSImage> = {
         let cache = NSCache<NSNumber, NSImage>()
@@ -110,7 +114,8 @@ final class ReaderModel {
 
     init(translationProvider: TranslationProvider = .bilibili, approvedProviders: Set<TranslationProvider> = [],
          translationSettings: TranslationSettings = .init(), translationDirection: TranslationDirection = .automaticToChinese,
-         doubaoSession: DoubaoSession = .shared) {
+         doubaoSession: DoubaoSession = .shared, immersive: ImmersiveSession = ImmersiveSession()) {
+        self.immersive = immersive
         self.translationProvider = translationProvider
         self.approvedProviders = approvedProviders
         self.translationSettings = translationSettings
@@ -307,6 +312,7 @@ final class ReaderModel {
 
     func useTranslationProvider(_ provider: TranslationProvider, settings: TranslationSettings = .init()) {
         guard provider != translationProvider else { return }
+        if immersive.secondary == provider { immersive.selectSecondary(nil) }
         translationSettings = settings
         translationProvider = provider
         retryTranslation()
@@ -316,9 +322,21 @@ final class ReaderModel {
         guard settings != translationSettings else { return }
         if settings.endpoint(for: translationProvider) != translationSettings.endpoint(for: translationProvider) {
             approvedProviders.remove(translationProvider)
+            immersive.revoke(translationProvider)
         }
         translationSettings = settings
         retryTranslation()
+    }
+
+    func applyConfiguration(_ settings: TranslationSettings, for provider: TranslationProvider) {
+        if provider == translationProvider {
+            setTranslationSettings(settings)
+        } else if provider == immersive.secondary {
+            if settings.endpoint(for: provider) != immersive.secondarySettings.endpoint(for: provider) {
+                approvedProviders.remove(provider)
+            }
+            immersive.selectSecondary(provider, settings: settings)
+        }
     }
 
     func enableTranslation() {

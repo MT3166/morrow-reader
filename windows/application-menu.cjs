@@ -48,4 +48,15 @@ function buildApplicationMenu({ command, recent = [], canUseDocument = false, ta
   ];
 }
 
-module.exports = { buildApplicationMenu };
+function buildTabContextMenu({ filePath, copy, reveal, close }) {
+  const items = [];
+  if (filePath) items.push(
+    { label: '复制文件路径', click: () => copy(filePath) },
+    { label: '在文件夹中显示', click: () => reveal(filePath) },
+    { type: 'separator' },
+  );
+  items.push({ label: '关闭标签', click: close });
+  return items;
+}
+
+module.exports = { buildApplicationMenu, buildTabContextMenu };

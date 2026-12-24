@@ -5,6 +5,7 @@ export class PageTranslation {
     this.documents = new WeakMap();
     this.nextDocumentId = 0;
     this.current = null;
+    this.visible = [];
     this.active = new Map();
   }
 
@@ -27,70 +28,72 @@ export class PageTranslation {
     return entry;
   }
 
+  pages(options) {
+    return [...new Set([options.page, ...(options.visible ?? [])])];
+  }
+
   focus(options) {
-    const entry = this.entry(options, options.page);
-    this.current = entry;
-    const nextKey = options.prefetch && options.page < options.document.numPages
-      ? this.key(options.document, options.page + 1, options.providers, options.direction)
-      : null;
+    this.visible = this.pages(options).map(page => this.entry(options, page));
+    this.current = this.visible[0];
     for (const other of this.cache.values()) {
-      if (other !== entry && other.key !== nextKey) this.cancel(other);
+      if (!this.visible.includes(other) && !this.isPrefetch(other)) this.cancel(other);
     }
+    for (const entry of this.visible) this.start(entry);
+    this.pump();
     this.trim();
-    this.start(entry);
   }
 
   pauseForFocus(options) {
-    const key = this.key(options.document, options.page, options.providers, options.direction);
-    if (this.current?.key === key) {
+    const keys = this.pages(options).map(page => this.key(options.document, page, options.providers, options.direction));
+    if (this.current?.key === keys[0] && this.visible.length === keys.length && this.visible.every(entry => keys.includes(entry.key))) {
       if (!options.prefetch) {
         this.current.options = options;
-        for (const other of this.cache.values()) if (other !== this.current) this.cancel(other);
+        for (const other of this.cache.values()) if (!this.visible.includes(other)) this.cancel(other);
         this.emit(this.current);
       }
       return;
     }
     this.current = null;
-    for (const entry of this.cache.values()) if (entry.key !== key) this.cancel(entry);
+    this.visible = [];
+    for (const entry of this.cache.values()) if (!keys.includes(entry.key)) this.cancel(entry);
   }
 
   start(entry) {
     if (!entry.blocks && !entry.loading && !entry.readError) {
       entry.loading = true;
       const version = ++entry.readVersion;
-      this.emit(this.current);
       Promise.resolve().then(() => this.readPage(entry.options.document, entry.page)).then(blocks => {
         if (entry.readVersion !== version) return;
         const maximumLength = Math.min(...entry.options.providers.map(provider => provider.maximumLength));
         entry.blocks = this.splitText(blocks, maximumLength).map(block => ({ ...block, state: entry.options.providers.length ? 'pending' : 'error', ...(entry.options.providers.length ? {} : { error: 'No translation provider available' }) }));
         entry.loading = false;
-        if (entry === this.current || this.isPrefetch(entry)) this.pump();
+        this.pump();
       }).catch(error => {
         if (entry.readVersion !== version) return;
         entry.loading = false;
         entry.readError = String(error?.message || error || 'Unable to read page');
-        this.emit(this.current);
+        this.pump();
       });
-    } else if (entry === this.current) {
-      this.emit(entry);
-      this.pump();
-    } else if (this.isPrefetch(entry)) {
-      if (entry.blocks) this.dispatch(entry);
-      this.emit(this.current);
     }
   }
 
   pump() {
     const entry = this.current;
-    if (!entry || !entry.blocks) return;
-    this.dispatch(entry);
-    const pending = entry.blocks.filter(block => block.state === 'pending').length;
+    if (!entry) return;
+    let pending = 0;
+    for (const page of this.visible) {
+      if (page.loading) break;
+      if (!page.blocks) continue;
+      this.dispatch(page);
+      pending += page.blocks.filter(block => block.state === 'pending').length;
+    }
     if (pending) {
-      const background = [...this.active.values()].filter(request => request.entry !== entry && !request.controller.signal.aborted);
+      const background = [...this.active.values()].filter(request => !this.visible.includes(request.entry) && !request.controller.signal.aborted);
       for (const request of background.slice(0, pending)) this.cancelRequest(request);
-    } else if (entry.options.prefetch && entry.page < entry.options.document.numPages) {
+    } else if (entry.options.prefetch && entry.page < entry.options.document.numPages && !this.visible.some(page => page.loading)) {
       const next = this.entry(entry.options, entry.page + 1);
       this.start(next);
+      if (next.blocks) this.dispatch(next);
       this.trim();
     }
     this.emit(entry);
@@ -163,7 +166,8 @@ export class PageTranslation {
         prefetch = { page, phase, done, total };
       }
     }
-    this.onUpdate({ ...this.status(entry), prefetch });
+    const neighbors = this.visible.slice(1).map(page => this.status(page));
+    this.onUpdate({ ...this.status(entry), neighbors, prefetch });
   }
 
   cancel(entry) {
@@ -181,19 +185,23 @@ export class PageTranslation {
 
   retry() {
     if (!this.current) return;
-    this.current.readError = null;
-    for (const block of this.current.blocks || []) {
-      if (block.state === 'error' && this.current.options.providers.length) {
-        delete block.error;
-        block.state = 'pending';
+    for (const entry of this.visible) {
+      entry.readError = null;
+      for (const block of entry.blocks || []) {
+        if (block.state === 'error' && entry.options.providers.length) {
+          delete block.error;
+          block.state = 'pending';
+        }
       }
+      this.start(entry);
     }
-    this.start(this.current);
+    this.pump();
   }
 
   stop() {
     for (const entry of this.cache.values()) this.cancel(entry);
     this.current = null;
+    this.visible = [];
   }
 
   invalidate() {
@@ -203,7 +211,7 @@ export class PageTranslation {
 
   trim() {
     while (this.cache.size > 12) {
-      const entry = [...this.cache.values()].find(item => item !== this.current);
+      const entry = [...this.cache.values()].find(item => !this.visible.includes(item) && !this.isPrefetch(item));
       if (!entry) break;
       this.cancel(entry);
       this.cache.delete(entry.key);

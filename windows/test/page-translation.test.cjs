@@ -18,6 +18,24 @@ function fixture() {
 }
 const options = (document, page, extra = {}) => ({ document, page, providers: [{ id: 'a', maximumLength: 100 }, { id: 'b', maximumLength: 100 }], direction: 'en', prefetch: false, ...extra });
 
+test('translates both visible pages, reuses work across a boundary and skips offscreen pages', async () => {
+  const { controller, calls, updates } = fixture();
+  const document = { numPages: 3, pages: { 1: [{ text: 'one' }], 2: [{ text: 'two' }], 3: [{ text: 'three' }] } };
+  controller.focus(options(document, 1, { visible: [1, 2] }));
+  await tick();
+  assert.deepEqual(calls.map(call => call.text), ['one', 'two']);
+  const next = options(document, 2, { visible: [1, 2] });
+  controller.pauseForFocus(next);
+  controller.focus(next);
+  assert.ok(calls.every(call => !call.signal.aborted));
+  calls[0].resolve({ value: 'ONE' });
+  calls[1].resolve({ value: 'TWO' });
+  await tick();
+  assert.equal(updates.at(-1).blocks[0].translation, 'TWO');
+  assert.equal(updates.at(-1).neighbors[0].blocks[0].translation, 'ONE');
+  assert.equal(calls.length, 2);
+});
+
 test('limits concurrency per provider and preserves block order', async () => {
   const { controller, calls, updates } = fixture();
   const document = { numPages: 1, pages: { 1: ['one', 'two', 'three'].map(text => ({ text, kind: 'text' })) } };

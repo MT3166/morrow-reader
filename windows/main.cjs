@@ -6,7 +6,7 @@ const { open } = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Workspace, fileRevision, readFlags } = require('./workspace.cjs');
-const { buildApplicationMenu } = require('./application-menu.cjs');
+const { buildApplicationMenu, buildTabContextMenu } = require('./application-menu.cjs');
 const { registerPDF, defaultAppsURL } = require('./file-association.cjs');
 const { providers, directions } = require('./providers.cjs');
 const { providerEndpoint, validateSettings } = require('./translation-requests.cjs');
@@ -352,6 +352,17 @@ function bindIPC() {
     copy: text => { if (typeof text === 'string' && text.length <= maxResponseSize) clipboard.writeText(text); },
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`reader:${name}`, fromReader(handler));
+  ipcMain.on('reader:tabContextMenu', fromReader((id, x, y) => {
+    const document = workspace.documents.get(id);
+    if (!document || !Number.isInteger(x) || !Number.isInteger(y)) return;
+    const menu = Menu.buildFromTemplate(buildTabContextMenu({
+      filePath: document.sample ? undefined : document.filename,
+      copy: filename => clipboard.writeText(filename),
+      reveal: filename => shell.showItemInFolder(filename),
+      close: () => window?.webContents.send('reader:command', 'closeTab', id),
+    }));
+    menu.popup({ window, x, y });
+  }));
   ipcMain.on('reader:session', fromReader((ids, active) => { if (Array.isArray(ids)) workspace.setSession(ids, active); }));
   ipcMain.on('reader:forget', fromReader(id => workspace.forget(id)));
   ipcMain.on('reader:pageMode', fromReader(enabled => setPageMode(enabled === true)));
