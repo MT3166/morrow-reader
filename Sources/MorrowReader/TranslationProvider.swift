@@ -74,7 +74,7 @@ enum TranslationProvider: String, CaseIterable, Identifiable {
 
     private func sharedDetails(_ interface: ProviderDetails.Interface) -> ProviderDetails {
         guard let provider = SharedTranslation.providers[rawValue] else {
-            preconditionFailure("Missing bundled translation provider: \(rawValue)")
+            return .init("\(rawValue)（翻译资源缺失）", interface, "", builtIn: true)
         }
         return .init(provider.name, interface, provider.endpoint, provider.model, builtIn: true)
     }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3 - 2026-12-24
+
+- Fixed a macOS launch crash when opening the installed app outside its build directory. The reader now loads the translation script and sample PDF from the app’s Resources directory.
+- The macOS release workflow launches the app from the mounted DMG and checks that a PDF page is visible and the translation catalog loads before uploading packages.
+
 ## 0.7.2 - 2026-12-24
 
 - Check for stable releases on macOS and Windows at startup, every six hours and on demand. The reader checks AtomGit first and falls back to GitHub when the release information or platform download is unavailable.

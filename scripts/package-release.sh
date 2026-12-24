@@ -50,6 +50,30 @@ hdiutil create \
 hdiutil attach "$archive.dmg" -mountpoint "$mount" -nobrowse -readonly -quiet >/dev/null
 mounted=true
 /usr/bin/codesign --verify --strict "$mount/Morrow Reader.app"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    python3 - "$mount/Morrow Reader.app/Contents/MacOS/MorrowReader" "$(swift build -c release --show-bin-path)" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+# SwiftPM embeds an absolute fallback path which exists only on the build host.
+bundle = Path(sys.argv[2]) / "MorrowReader_MorrowReader.bundle"
+hidden = bundle.with_suffix(".bundle.smoke-test")
+if hidden.exists():
+    raise FileExistsError(hidden)
+bundle.rename(hidden)
+try:
+    result = subprocess.run([sys.argv[1]], cwd="/", env={**os.environ, "MORROW_VERIFY_PACKAGED_APP": "1"},
+                            stdout=subprocess.PIPE, text=True, timeout=30, check=True)
+    if "MORROW_READY: visible PDF window and translation catalog" not in result.stdout:
+        raise RuntimeError("The mounted app exited before the PDF window was ready")
+    print(result.stdout.strip())
+finally:
+    hidden.rename(bundle)
+print("Mounted app opened the reader, loaded the translation catalog and opened the sample PDF.")
+PY
+fi
 [[ -L "$mount/Applications" ]] && [[ "$(readlink "$mount/Applications")" == "/Applications" ]] || {
     printf 'The DMG does not contain the Applications shortcut.\n' >&2
     exit 1

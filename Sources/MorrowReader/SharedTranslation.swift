@@ -27,12 +27,11 @@ enum SharedTranslation {
         }
     }
 
-    private static let script: String? = Bundle.module.url(forResource: "translation-core", withExtension: "js")
+    private static let script: String? = ReaderResources.url(forResource: "translation-core", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
     static let providers: [String: Provider] = {
-        do { return try decode(context()?.evaluateScript("translationCore.providers")) }
-        catch { preconditionFailure("The bundled translation provider catalog could not be loaded: \(error)") }
+        (try? decode(context()?.evaluateScript("translationCore.providers"))) ?? [:]
     }()
 
     private static func context() -> JSContext? {

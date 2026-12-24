@@ -125,7 +125,7 @@ final class ReaderModel {
     }
 
     func openSample() {
-        guard let url = Bundle.module.url(forResource: "Reading Sample", withExtension: "pdf"),
+        guard let url = ReaderResources.url(forResource: "Reading Sample", withExtension: "pdf"),
               let sample = PDFDocument(url: url) else {
             errorMessage = "找不到示例 PDF。"
             return

@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -14,7 +15,27 @@ struct MorrowReaderApp: App {
         Window("Morrow Reader", id: "reader") {
             ReaderWindow(workspace: workspace, openPDFs: openPDFs)
                 .frame(minWidth: 860, minHeight: 520)
-                .onAppear { workspace.openInitialTabs() }
+                .onAppear {
+                    workspace.openInitialTabs()
+                    if ProcessInfo.processInfo.environment["MORROW_VERIFY_PACKAGED_APP"] == "1" {
+                        workspace.openSample()
+                        Task { @MainActor in
+                            let catalog = SharedTranslation.providers
+                            guard Bundle.main.bundleURL.pathExtension == "app",
+                                  ["google", "bing", "bilibili"].allSatisfy({ catalog[$0] != nil }) else { exit(EXIT_FAILURE) }
+                            for _ in 0..<100 {
+                                try? await Task.sleep(for: .milliseconds(100))
+                                if let view = reader.controls.view, view.window?.isVisible == true,
+                                   reader.isSample, reader.pageCount > 0, view.document === reader.document,
+                                   !view.visiblePages.isEmpty {
+                                    print("MORROW_READY: visible PDF window and translation catalog")
+                                    exit(EXIT_SUCCESS)
+                                }
+                            }
+                            exit(EXIT_FAILURE)
+                        }
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
                     if (notification.object as? NSWindow)?.identifier?.rawValue == "reader" {
                         workspace.saveActivePresentation()
