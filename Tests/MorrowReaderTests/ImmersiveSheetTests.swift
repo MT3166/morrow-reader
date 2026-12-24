@@ -34,19 +34,30 @@ struct ImmersiveSheetTests {
         #expect(view.hitTest(CGPoint(x: 10, y: 10)) == nil)
     }
 
-    @Test func layoutDoesNotRedrawForProgressChangesButReflowDoes() throws {
+    @Test func onlyReflowMovesLongTextWithReadingProgress() throws {
         let model = ReaderModel()
         model.openSample()
         let page = try #require(model.document?.page(at: 0))
-        let view = ImmersiveSheetView(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
-        view.update(page: page, blocks: [], reflow: false, progress: 0)
-        view.needsDisplay = false
-        view.update(page: page, blocks: [], reflow: false, progress: 0.5)
-        #expect(!view.needsDisplay)
-        view.update(page: page, blocks: [], reflow: true, progress: 0.5)
-        #expect(view.needsDisplay)
-        view.needsDisplay = false
-        view.update(page: page, blocks: [], reflow: true, progress: 1)
-        #expect(view.needsDisplay)
+        let view = ImmersiveSheetView(frame: CGRect(x: 0, y: 0, width: 320, height: 440))
+        let text = (1...200).map { String($0) + " translated paragraph" }.joined(separator: "\n")
+        let block = ImmersiveBlock(id: 0, text: "source", bounds: nil, translation: text)
+        func render(reflow: Bool, progress: CGFloat) throws -> Data {
+            view.update(page: page, blocks: [block], reflow: reflow, progress: progress)
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 320, pixelsHigh: 440,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let graphics = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = graphics
+            view.draw(view.bounds)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        let layoutStart = try render(reflow: false, progress: 0)
+        let layoutEnd = try render(reflow: false, progress: 1)
+        let reflowStart = try render(reflow: true, progress: 0)
+        let reflowEnd = try render(reflow: true, progress: 1)
+        #expect(layoutStart == layoutEnd)
+        #expect(reflowStart != reflowEnd)
     }
 }

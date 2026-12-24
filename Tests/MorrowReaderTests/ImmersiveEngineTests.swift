@@ -4,6 +4,15 @@ import Testing
 @testable import MorrowReader
 
 @MainActor
+func waitForReadingState(_ ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !ready() && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(ready())
+}
+
+@MainActor
 struct ImmersiveEngineTests {
     @Test func retryKeepsSuccessfulBlocksAndRetriesFailures() async throws {
         let model = ReaderModel()
@@ -18,11 +27,11 @@ struct ImmersiveEngineTests {
             return "translated \(text)"
         })
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
-        try await Task.sleep(for: .milliseconds(400))
+        try await waitForReadingState { engine.hasFailures }
         #expect(engine.pages[0]?.map(\.translation) == ["translated first", nil])
         #expect(engine.hasFailures)
         engine.retry()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitForReadingState { engine.pages[0]?.last?.translation != nil }
         #expect(engine.pages[0]?.map(\.translation) == ["translated first", "translated second"])
         #expect(!engine.hasFailures)
         #expect(attempts["first"] == 1)
@@ -39,7 +48,7 @@ struct ImmersiveEngineTests {
             await withCheckedContinuation { continuations.append($0) }
         })
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { continuations.count == 1 }
         try #require(continuations.count == 1)
         engine.stop()
         #expect(engine.pages.isEmpty)
@@ -48,10 +57,10 @@ struct ImmersiveEngineTests {
         await Task.yield()
         #expect(engine.pages.isEmpty)
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { continuations.count == 1 }
         try #require(continuations.count == 1)
         continuations.removeFirst().resume(returning: "new")
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForReadingState { engine.pages[0]?.first?.translation != nil }
         #expect(engine.pages[0]?.first?.translation == "new")
     }
 
@@ -68,15 +77,15 @@ struct ImmersiveEngineTests {
             return await withCheckedContinuation { continuations.append($0) }
         })
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { continuations.count == 1 }
         engine.focus(model: model, visible: [2, 1], providers: [.google], prefetch: false)
         try #require(continuations.count == 1)
         continuations.removeFirst().resume(returning: "stale")
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { sent.count >= 2 }
         try #require(sent == ["page 0", "page 2"])
         #expect(!engine.pages.keys.contains(0))
         continuations.removeFirst().resume(returning: "current")
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForReadingState { sent.count >= 3 }
         #expect(engine.pages[2]?.first?.translation == "current")
         try #require(sent == ["page 0", "page 2", "page 1"])
         continuations.removeFirst().resume(returning: "neighbor")
@@ -94,7 +103,7 @@ struct ImmersiveEngineTests {
             await withCheckedContinuation { calls.append((text, provider, $0)) }
         })
         engine.focus(model: model, visible: [0], providers: [.google, .bing], prefetch: true)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { calls.count >= 2 }
         try #require(calls.map { $0.0 } == ["page 0", "page 1"])
         #expect(!engine.prefetchProgress.isEmpty)
         #expect(calls[0].1 != calls[1].1)
@@ -102,7 +111,7 @@ struct ImmersiveEngineTests {
         #expect(engine.prefetchProgress.isEmpty)
         calls[1].2.resume(returning: "next")
         calls[0].2.resume(returning: "old")
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { engine.pages[1]?.first?.translation != nil }
         #expect(engine.pages[1]?.first?.translation == "next")
         #expect(calls.count == 2)
     }
@@ -118,12 +127,12 @@ struct ImmersiveEngineTests {
             return settings.endpoint.isEmpty ? "first" : "second"
         })
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { settingsSeen.count >= 1 }
         #expect(engine.pages[0]?.first?.translation == "first")
         let settings = TranslationSettings(endpoint: "https://example.org")
         model.setTranslationSettings(settings)
         engine.focus(model: model, visible: [0], providers: [.google], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { settingsSeen.count >= 2 }
         #expect(engine.pages[0]?.first?.translation == "second")
         #expect(settingsSeen == [.init(), settings])
     }
@@ -139,12 +148,12 @@ struct ImmersiveEngineTests {
             await withCheckedContinuation { calls.append((text, $0)) }
         })
         engine.focus(model: model, visible: [0, 1], providers: [.google, .bing], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { calls.count >= 2 }
         try #require(calls.count == 2)
         engine.focus(model: model, visible: [1, 0], providers: [.google, .bing], prefetch: false)
         calls[0].1.resume(returning: "first")
         calls[1].1.resume(returning: "second")
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { engine.pages[0]?.first?.translation != nil && engine.pages[1]?.first?.translation != nil }
         #expect(calls.count == 2)
         #expect(engine.pages[0]?.first?.translation == "first")
         #expect(engine.pages[1]?.first?.translation == "second")
@@ -159,7 +168,7 @@ struct ImmersiveEngineTests {
             return []
         }, translate: { _, _, _, _, _ in "unused" })
         engine.focus(model: model, visible: [0], providers: [.baidu, .niuTrans], prefetch: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForReadingState { limitSeen > 0 }
         #expect(limitSeen == 1_666)
     }
 }

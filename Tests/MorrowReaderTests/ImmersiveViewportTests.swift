@@ -4,7 +4,7 @@ import Testing
 @testable import MorrowReader
 
 struct ImmersiveViewportTests {
-    @MainActor @Test func pageKeysMoveTheOriginalByOneReadingStep() throws {
+    @MainActor @Test func pageKeysMoveTheOriginalByOneReadingStep() async throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 400),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -22,7 +22,11 @@ struct ImmersiveViewportTests {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         view.layoutSubtreeIfNeeded()
-        viewport.refresh()
+        view.go(to: try #require(view.document?.page(at: 0)))
+        try await waitForReadingState {
+            viewport.refresh()
+            return viewport.pages.first?.index == 0
+        }
         let initial = try #require(viewport.pages.first?.frame.minY)
         for code: UInt16 in [121, 116] {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -36,7 +40,7 @@ struct ImmersiveViewportTests {
         }
     }
 
-    @MainActor @Test func visiblePagesFollowPDFScrollingAndRemainWithinProgressBounds() throws {
+    @MainActor @Test func visiblePagesFollowPDFScrollingAndRemainWithinProgressBounds() async throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -49,8 +53,11 @@ struct ImmersiveViewportTests {
         view.layoutSubtreeIfNeeded()
         let viewport = ImmersiveViewport()
         viewport.connect(view)
-        viewport.refresh()
-        #expect(viewport.pages.first?.index == 0)
+        view.go(to: try #require(view.document?.page(at: 0)))
+        try await waitForReadingState {
+            viewport.refresh()
+            return viewport.pages.first?.index == 0
+        }
         #expect(viewport.pages.allSatisfy { (0...1).contains($0.progress) })
 
         let lastPage = try #require(view.document?.page(at: 2))
