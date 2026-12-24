@@ -23,7 +23,7 @@ struct TranslationPane: View {
     var body: some View {
         Group {
             if model.isImmersive {
-                ImmersivePane(model: model, configure: configure) {
+                ImmersivePane(model: model, configure: { configure($0) }) {
                     providerPicker
                     pageOptions
                 }
@@ -153,10 +153,13 @@ struct TranslationPane: View {
         @Bindable var session = model.immersive
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Picker("并发服务", selection: Binding(get: { session.secondary }, set: selectSecondary)) {
-                    Text("不使用").tag(TranslationProvider?.none)
+                Picker("并发服务", selection: Binding(
+                    get: { session.secondary?.rawValue ?? "" },
+                    set: { selectSecondary(TranslationProvider(rawValue: $0)) }
+                )) {
+                    Text("不使用").tag("")
                     ForEach(TranslationProvider.allCases.filter { $0 != model.translationProvider }) { provider in
-                        Text(provider.name).tag(Optional(provider))
+                        Text(provider.name).tag(provider.rawValue)
                     }
                 }
                 if let provider = session.secondary, provider.isConfigurable || provider.requiresSignIn {
